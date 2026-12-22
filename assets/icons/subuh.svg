@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="sun" x1="12" y1="10" x2="12" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFF6A8"/>
+      <stop offset="0.5" stop-color="#FFB238"/>
+      <stop offset="1" stop-color="#FF6B4A"/>
+    </linearGradient>
+    <linearGradient id="horizon" x1="2" y1="0" x2="22" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#38BDF8"/>
+      <stop offset="0.5" stop-color="#A78BFA"/>
+      <stop offset="1" stop-color="#FB7185"/>
+    </linearGradient>
+  </defs>
+  <!-- Subuh: fajar hangat di cakrawala + bintang -->
+  <path d="M2.5 19.5h19" stroke="url(#horizon)" stroke-width="2" stroke-linecap="round"/>
+  <path d="M7.4 19.5a4.6 4.6 0 0 1 9.2 0z" fill="url(#sun)"/>
+  <path d="M12 12.7V10.3" stroke="#FFD166" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M6.9 14.4l-1.7-1.6" stroke="#FFB238" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M17.1 14.4l1.7-1.6" stroke="#FB7185" stroke-width="1.7" stroke-linecap="round"/>
+  <circle cx="4.3" cy="9.0" r="1.0" fill="#7DD3FC"/>
+  <circle cx="19.7" cy="7.4" r="1.0" fill="#F0ABFC"/>
+  <circle cx="8.2" cy="4.8" r="0.8" fill="#FDE68A"/>
+</svg>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="moon" x1="6" y1="3" x2="18" y2="19" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFF4B8"/>
+      <stop offset="0.5" stop-color="#FFD166"/>
+      <stop offset="1" stop-color="#FF9F1C"/>
+    </linearGradient>
+    <linearGradient id="star" x1="15" y1="2" x2="21" y2="9" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E0F7FF"/>
+      <stop offset="1" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <!-- Imsak: bulan sabit keemasan + bintang fajar -->
+  <path d="M15.6 18.2A7 7 0 1 1 7.8 7.4a5.6 5.6 0 0 0 7.8 10.8z" fill="url(#moon)"/>
+  <path d="M18.4 2.8Q18.4 5.8 21.4 5.8Q18.4 5.8 18.4 8.8Q18.4 5.8 15.4 5.8Q18.4 5.8 18.4 2.8Z" fill="url(#star)"/>
+  <circle cx="20.8" cy="11.8" r="1.1" fill="#7DD3FC"/>
+  <circle cx="5.4" cy="4.4" r="0.95" fill="#FDE68A"/>
+</svg>

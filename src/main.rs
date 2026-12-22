@@ -1,0 +1,962 @@
+//! Aplikasi Jadwal Sholat — widget desktop X11 + indikator top bar GNOME +
+//! notifikasi adzan + jendela Pengaturan dengan live preview.
+//!
+//! Arsitektur single-instance:
+//! - `sholat-widget` (tanpa argumen) → hanya widget di wallpaper.
+//! - `sholat-widget --settings` → jendela Pengaturan (widget ikut dinyalakan
+//!   bila belum berjalan).
+//! - `sholat-widget --test-notification` → kirim satu notifikasi uji coba.
+//! Semua invokasi berikutnya diteruskan ke proses utama via `HANDLES_COMMAND_LINE`.
+
+mod config;
+mod hisab;
+mod icons;
+mod location;
+mod notify;
+mod settings;
+mod status;
+mod theme;
+mod x11;
+
+use chrono::{DateTime, Local, Timelike};
+use config::{format_hhmm_sep, Config, LocationMode, WidgetPosition};
+use gtk::gio::prelude::*;
+use gtk::prelude::*;
+use gtk::{gio, glib};
+use gtk4 as gtk;
+use hisab::{HisabOptions, NextPrayer, PrayerTimes};
+use location::Location;
+use notify::NotifiedStore;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::mpsc;
+use std::time::Duration;
+use status::{StatusFile, StatusRow};
+
+const APP_ID: &str = "com.sholatwidget.desktop";
+const ROW_NAMES: [&str; 8] = [
+    "Imsak", "Subuh", "Terbit", "Syuruq", "Dzuhur", "Ashar", "Maghrib", "Isya",
+];
+
+/// Widget baris jadwal (ikon + nama + jam).
+pub struct RowWidgets {
+    pub container: gtk::Box,
+    pub icon: gtk::Image,
+    pub name: gtk::Label,
+    pub time: gtk::Label,
+}
+
+/// Handle UI widget wallpaper.
+pub struct WidgetUi {
+    pub window: gtk::ApplicationWindow,
+    pub card: gtk::Box,
+    pub loc_label: gtk::Label,
+    pub cd_icon: gtk::Image,
+    pub cd_title: gtk::Label,
+    pub cd_time: gtk::Label,
+    pub rows: Vec<RowWidgets>,
+    #[allow(dead_code)]
+    pub move_action: gio::SimpleAction,
+    #[allow(dead_code)]
+    pub popover: gtk::PopoverMenu,
+}
+
+/// Seluruh state runtime aplikasi (hanya disentuh dari main thread).
+pub struct AppState {
+    pub cfg: Config,
+    /// Lokasi hasil deteksi otomatis (cache / ip-api / fallback).
+    pub auto_location: Location,
+    /// Lokasi efektif sesuai mode (Auto vs Manual).
+    pub location: Location,
+    pub times: PrayerTimes,
+    pub date: chrono::NaiveDate,
+    pub next: NextPrayer,
+    pub move_mode: bool,
+    /// Posisi hasil drag manual; `None` = ikut preset posisi + margin.
+    pub pos_override: Option<(i32, i32)>,
+    pub widget: Option<WidgetUi>,
+    pub settings_ui: Option<Rc<settings::SettingsUi>>,
+    pub loc_tx: mpsc::Sender<Location>,
+    pub loc_rx: mpsc::Receiver<Location>,
+    pub loc_fetching: bool,
+    pub last_auto_fetch: i64,
+    pub last_status: Option<String>,
+    pub notified: NotifiedStore,
+    pub css_provider: gtk::CssProvider,
+    // Status drag
+    pub drag_origin: Option<(i32, i32)>,
+    pub drag_pointer_start: Option<(i16, i16)>,
+    pub drag_active: bool,
+    pub drag_moved: bool,
+    pub tick_count: u32,
+}
+
+/// Jenis perubahan dari jendela Pengaturan.
+#[derive(Debug, Clone, Copy)]
+pub struct SettingsChange {
+    /// Letakkan ulang widget (ukuran kartu mungkin berubah).
+    pub reposition: bool,
+    /// Hapus posisi hasil drag sehingga preset + margin dipakai lagi.
+    pub reset_override: bool,
+}
+
+impl SettingsChange {
+    pub const NONE: SettingsChange = SettingsChange {
+        reposition: false,
+        reset_override: false,
+    };
+    pub const RELAYOUT: SettingsChange = SettingsChange {
+        reposition: true,
+        reset_override: false,
+    };
+    pub const REPOSITION: SettingsChange = SettingsChange {
+        reposition: true,
+        reset_override: true,
+    };
+}
+
+impl AppState {
+    /// Hitung ulang lokasi efektif, jadwal sholat, dan sholat wajib berikutnya.
+    pub fn recompute(&mut self) {
+        self.location = match self.cfg.location_mode {
+            LocationMode::Auto => self.auto_location.clone(),
+            LocationMode::Manual => Location::manual(
+                &self.cfg.manual_location.name,
+                self.cfg.manual_location.lat,
+                self.cfg.manual_location.lon,
+                self.cfg.manual_location.elevation_m,
+            ),
+        };
+        let now = Local::now();
+        self.date = now.date_naive();
+        let opts = HisabOptions {
+            ashar_method: self.cfg.ashar_method,
+            subuh_angle: self.cfg.subuh_angle,
+            isya_angle: self.cfg.isya_angle,
+            offsets_hours: self.cfg.offsets.to_hours(),
+        };
+        let tz = Location::timezone_offset_hours();
+        let loc = &self.location;
+        self.times = PrayerTimes::compute_with(
+            self.date,
+            loc.lat,
+            loc.lon,
+            loc.elevation_m,
+            tz,
+            &opts,
+        );
+        self.next = self.times.next_prayer(local_hours(&now));
+    }
+
+    /// Terapkan tema (CSS) + perbarui seluruh teks, ikon, highlight, dan
+    /// visibilitas baris di widget sesuai config & jadwal terkini.
+    pub fn refresh_ui(&mut self) {
+        self.css_provider.load_from_string(&theme::css(&self.cfg));
+
+        let now = Local::now();
+        self.next = self.times.next_prayer(local_hours(&now));
+
+        let sep = self.cfg.time_separator;
+        let rows_data = self.times.rows();
+        let next_name = self.next.name;
+        let normal_color = theme::icon_normal(&self.cfg);
+        let accent_color = self.cfg.accent_color.clone();
+        let show_imsak = self.cfg.show_imsak;
+        let show_terbit = self.cfg.show_terbit;
+        let show_syuruq = self.cfg.show_syuruq;
+        let show_widget = self.cfg.show_widget;
+        let move_mode = self.move_mode;
+
+        let Some(w) = &self.widget else {
+            return;
+        };
+
+        w.loc_label.set_label(&self.location.label);
+        w.loc_label.set_tooltip_text(Some(&format!(
+            "{}, elevasi {:.0} m",
+            self.location.label, self.location.elevation_m
+        )));
+
+        for (i, row) in w.rows.iter().enumerate() {
+            let (name, hours) = rows_data[i];
+            row.name.set_label(name);
+            row.time.set_label(&format_hhmm_sep(hours, sep));
+
+            let is_next = name == next_name;
+            if is_next {
+                row.container.add_css_class("next");
+            } else {
+                row.container.remove_css_class("next");
+            }
+            let color = if is_next {
+                accent_color.as_str()
+            } else {
+                normal_color.as_str()
+            };
+            if let Some(tex) = icons::texture(icons::key_for_name(name), color) {
+                row.icon.set_paintable(Some(&tex));
+            }
+
+            let visible = match name {
+                "Imsak" => show_imsak,
+                "Terbit" => show_terbit,
+                "Syuruq" => show_syuruq,
+                _ => true,
+            };
+            row.container.set_visible(visible);
+        }
+
+        w.cd_title.set_label(&format!("Menuju {next_name}"));
+        if let Some(tex) = icons::texture(icons::key_for_name(next_name), &accent_color) {
+            w.cd_icon.set_paintable(Some(&tex));
+        }
+        w.cd_time
+            .set_label(&hisab::format_countdown(self.next.remaining_secs));
+
+        if move_mode {
+            w.card.add_css_class("move-mode");
+        } else {
+            w.card.remove_css_class("move-mode");
+        }
+
+        // Tampilkan / sembunyikan widget desktop sesuai preferensi. Saat
+        // disembunyikan, proses tetap berjalan untuk top bar & notifikasi.
+        if show_widget {
+            if !w.window.is_visible() {
+                w.window.present();
+                let win = w.window.clone();
+                glib::timeout_add_local_once(Duration::from_millis(120), move || {
+                    if let Some(xid) = x11::gtk_window_xid(&win) {
+                        let _ = x11::set_widget_states(xid);
+                    }
+                });
+            }
+        } else if w.window.is_visible() {
+            w.window.set_visible(false);
+        }
+    }
+
+    /// Letakkan widget di posisi hasil drag (bila ada) atau preset + margin
+    /// di dalam workarea (di luar top bar/dock).
+    pub fn position_widget(&mut self) {
+        let Some(w) = &self.widget else {
+            return;
+        };
+        if !w.window.is_visible() {
+            return;
+        }
+        let Some(xid) = x11::gtk_window_xid(&w.window) else {
+            return;
+        };
+        let (ww, wh) = x11::window_size(xid).unwrap_or((320, 440));
+        let wa = x11::workarea().unwrap_or(x11::WorkArea {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        });
+
+        let (x, y) = if let Some((ox, oy)) = self.pos_override {
+            (ox, oy)
+        } else {
+            let max_x = wa.x + (wa.w - ww).max(0);
+            let max_y = wa.y + (wa.h - wh).max(0);
+            let mx = self.cfg.margin_x.max(0);
+            let my = self.cfg.margin_y.max(0);
+            match self.cfg.position {
+                WidgetPosition::TopRight => (
+                    (wa.x + wa.w - ww - mx).clamp(wa.x, max_x),
+                    (wa.y + my).clamp(wa.y, max_y),
+                ),
+                WidgetPosition::TopLeft => (
+                    (wa.x + mx).clamp(wa.x, max_x),
+                    (wa.y + my).clamp(wa.y, max_y),
+                ),
+                WidgetPosition::BottomRight => (
+                    (wa.x + wa.w - ww - mx).clamp(wa.x, max_x),
+                    (wa.y + wa.h - wh - my).clamp(wa.y, max_y),
+                ),
+                WidgetPosition::BottomLeft => (
+                    (wa.x + mx).clamp(wa.x, max_x),
+                    (wa.y + wa.h - wh - my).clamp(wa.y, max_y),
+                ),
+            }
+        };
+        let _ = x11::move_window(xid, x, y);
+    }
+
+    /// Susun & tulis file status untuk ekstensi top bar (hanya bila berubah).
+    pub fn write_status(&mut self) {
+        let sep = self.cfg.time_separator;
+        let next_name = self.next.name;
+        let all_times = self
+            .times
+            .rows()
+            .iter()
+            .map(|(name, hours)| StatusRow {
+                name: name.to_string(),
+                time: format_hhmm_sep(*hours, sep),
+                is_next: *name == next_name,
+                wajib: !matches!(*name, "Imsak" | "Terbit" | "Syuruq"),
+            })
+            .collect();
+        let sf = StatusFile {
+            next_name: next_name.to_string(),
+            next_time: format_hhmm_sep(self.next.time_hours, sep),
+            countdown: hisab::format_countdown(self.next.remaining_secs),
+            location: self.location.label.clone(),
+            all_times,
+        };
+        let Ok(json) = serde_json::to_string(&sf) else {
+            return;
+        };
+        if self.last_status.as_deref() == Some(json.as_str()) {
+            return;
+        }
+        if status::write_status(&sf) {
+            self.last_status = Some(json);
+        }
+    }
+}
+
+/// Jam lokal desimal (0.0–24.0) dari `DateTime<Local>`.
+fn local_hours(now: &DateTime<Local>) -> f64 {
+    let t = now.time();
+    let secs = t.num_seconds_from_midnight() as f64 + t.nanosecond() as f64 / 1_000_000_000.0;
+    secs / 3600.0
+}
+
+/// Default tampilan widget (sebelum `refresh_ui` pertama).
+fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
+    let window = gtk::ApplicationWindow::new(app);
+    window.set_title(Some("Jadwal Sholat"));
+    window.set_decorated(false);
+    window.set_resizable(false);
+    window.set_hide_on_close(true);
+    window.add_css_class("widget-window");
+
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    card.add_css_class("card");
+    root.append(&card);
+    window.set_child(Some(&root));
+
+    // ── Header: judul saja (tanpa tombol × / ↻) ──────────────────
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    header.add_css_class("header");
+    let title = gtk::Label::new(Some("JADWAL SHOLAT · KEMENAG"));
+    title.add_css_class("title");
+    title.set_halign(gtk::Align::Start);
+    title.set_hexpand(true);
+    header.append(&title);
+    card.append(&header);
+
+    // ── Lokasi ───────────────────────────────────────────────────
+    let loc_label = gtk::Label::new(Some("Memuat lokasi…"));
+    loc_label.add_css_class("loc");
+    loc_label.set_halign(gtk::Align::Start);
+    loc_label.set_hexpand(true);
+    loc_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    loc_label.set_max_width_chars(34);
+    card.append(&loc_label);
+
+    // ── Kotak countdown ──────────────────────────────────────────
+    let cd_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    cd_box.add_css_class("countdown");
+    let cd_icon = gtk::Image::new();
+    cd_icon.set_pixel_size(28);
+    cd_icon.set_halign(gtk::Align::Center);
+    cd_icon.set_valign(gtk::Align::Center);
+    cd_icon.set_size_request(30, 30);
+
+    let cd_text = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    cd_text.set_hexpand(true);
+    let cd_title = gtk::Label::new(Some("Menuju …"));
+    cd_title.add_css_class("countdown-title");
+    cd_title.set_halign(gtk::Align::Start);
+    let cd_time = gtk::Label::new(Some("00:00:00"));
+    cd_time.add_css_class("countdown-time");
+    cd_time.set_halign(gtk::Align::Start);
+    cd_text.append(&cd_title);
+    cd_text.append(&cd_time);
+    cd_box.append(&cd_icon);
+    cd_box.append(&cd_text);
+    card.append(&cd_box);
+
+    // ── 8 baris jadwal dengan ikon SVG ───────────────────────────
+    let mut rows = Vec::new();
+    for name in ROW_NAMES {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 9);
+        row.add_css_class("row");
+        let icon = gtk::Image::new();
+        icon.set_pixel_size(17);
+        icon.set_valign(gtk::Align::Center);
+        icon.set_size_request(19, 19);
+        let name_label = gtk::Label::new(Some(name));
+        name_label.add_css_class("row-name");
+        name_label.set_halign(gtk::Align::Start);
+        name_label.set_hexpand(true);
+        let time_label = gtk::Label::new(Some("--:--"));
+        time_label.add_css_class("row-time");
+        time_label.set_halign(gtk::Align::End);
+        row.append(&icon);
+        row.append(&name_label);
+        row.append(&time_label);
+        card.append(&row);
+        rows.push(RowWidgets {
+            container: row,
+            icon,
+            name: name_label,
+            time: time_label,
+        });
+    }
+
+    // ── Menu klik kanan ──────────────────────────────────────────
+    let act_settings = gio::SimpleAction::new("settings", None);
+    {
+        let shared = shared.clone();
+        let app = app.clone();
+        act_settings.connect_activate(move |_, _| {
+            settings::open_settings(&app, &shared);
+        });
+    }
+    window.add_action(&act_settings);
+
+    let move_action = gio::SimpleAction::new_stateful("move-mode", None, &false.to_variant());
+    {
+        let shared = shared.clone();
+        move_action.connect_activate(move |action, _| {
+            let mut st = shared.borrow_mut();
+            st.move_mode = !st.move_mode;
+            let state = st.move_mode;
+            action.set_state(&state.to_variant());
+            if let Some(w) = &st.widget {
+                if state {
+                    w.card.add_css_class("move-mode");
+                } else {
+                    w.card.remove_css_class("move-mode");
+                }
+            }
+        });
+    }
+    window.add_action(&move_action);
+
+    let act_refresh = gio::SimpleAction::new("refresh-location", None);
+    {
+        let shared = shared.clone();
+        act_refresh.connect_activate(move |_, _| {
+            {
+                let st = shared.borrow();
+                if let Some(w) = &st.widget {
+                    w.loc_label.set_label("Memperbarui lokasi…");
+                }
+            }
+            spawn_location_fetch(&shared, true);
+        });
+    }
+    window.add_action(&act_refresh);
+
+    let act_reset = gio::SimpleAction::new("reset-position", None);
+    {
+        let shared = shared.clone();
+        act_reset.connect_activate(move |_, _| {
+            let mut st = shared.borrow_mut();
+            st.pos_override = None;
+            st.position_widget();
+        });
+    }
+    window.add_action(&act_reset);
+
+    let act_quit = gio::SimpleAction::new("quit", None);
+    {
+        let shared = shared.clone();
+        let app = app.clone();
+        act_quit.connect_activate(move |_, _| {
+            quit_app(&app, &shared);
+        });
+    }
+    window.add_action(&act_quit);
+
+    let menu = gio::Menu::new();
+    menu.append(Some("Pengaturan..."), Some("win.settings"));
+    menu.append(Some("Mode Geser"), Some("win.move-mode"));
+    menu.append(Some("Perbarui Lokasi"), Some("win.refresh-location"));
+    menu.append(Some("Reset Posisi"), Some("win.reset-position"));
+    menu.append(Some("Keluar"), Some("win.quit"));
+
+    let popover = gtk::PopoverMenu::from_model(Some(&menu));
+    popover.set_parent(&card);
+    popover.set_has_arrow(false);
+
+    // Klik kanan (button 3) → popup menu di posisi pointer.
+    let right_click = gtk::GestureClick::new();
+    right_click.set_button(3);
+    right_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+    {
+        let popover = popover.clone();
+        right_click.connect_pressed(move |gesture, _n, x, y| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+            popover.popup();
+        });
+    }
+    card.add_controller(right_click);
+
+    // Drag kiri: hanya aktif bila "Mode Geser" menyala atau Alt ditahan.
+    let drag = gtk::GestureDrag::new();
+    drag.set_button(1);
+    {
+        let shared = shared.clone();
+        drag.connect_drag_begin(move |_g, _x, _y| {
+            let mut st = shared.borrow_mut();
+            let alt = x11::alt_pressed();
+            let allowed = st.move_mode || alt;
+            if !allowed {
+                st.drag_active = false;
+                return;
+            }
+            let Some(w) = &st.widget else {
+                st.drag_active = false;
+                return;
+            };
+            let Some(xid) = x11::gtk_window_xid(&w.window) else {
+                st.drag_active = false;
+                return;
+            };
+            let pos = x11::window_position(xid).unwrap_or((0, 0));
+            let ptr = x11::pointer().map(|(x, y, _)| (x, y));
+            st.drag_origin = Some(pos);
+            st.drag_pointer_start = ptr;
+            st.drag_active = true;
+            st.drag_moved = false;
+        });
+    }
+    {
+        let shared = shared.clone();
+        drag.connect_drag_update(move |_g, _ox, _oy| {
+            // Posisi pointer root lebih andal daripada offset lokal saat
+            // jendela sendiri yang digeser.
+            let Some((px, py, _)) = x11::pointer() else {
+                return;
+            };
+            let mut st = shared.borrow_mut();
+            if !st.drag_active {
+                return;
+            }
+            let (Some((sx, sy)), Some((p0x, p0y))) = (st.drag_origin, st.drag_pointer_start)
+            else {
+                return;
+            };
+            let nx = sx + (px - p0x) as i32;
+            let ny = sy + (py - p0y) as i32;
+            if let Some(w) = &st.widget {
+                if let Some(xid) = x11::gtk_window_xid(&w.window) {
+                    if x11::move_window(xid, nx, ny).is_ok() {
+                        st.drag_moved = true;
+                    }
+                }
+            }
+        });
+    }
+    {
+        let shared = shared.clone();
+        drag.connect_drag_end(move |_g, _ox, _oy| {
+            let mut st = shared.borrow_mut();
+            if !st.drag_active {
+                return;
+            }
+            st.drag_active = false;
+            st.drag_origin = None;
+            st.drag_pointer_start = None;
+            if !st.drag_moved {
+                return;
+            }
+            if let Some(w) = &st.widget {
+                if let Some(xid) = x11::gtk_window_xid(&w.window) {
+                    if let Some(pos) = x11::window_position(xid) {
+                        st.pos_override = Some(pos);
+                    }
+                }
+            }
+        });
+    }
+    card.add_controller(drag);
+
+    // ── Simpan UI ke state, tampilkan (bila diaktifkan), lalu X11 ──
+    if shared.borrow().cfg.show_widget {
+        window.present();
+    }
+    {
+        let mut st = shared.borrow_mut();
+        st.widget = Some(WidgetUi {
+            window: window.clone(),
+            card,
+            loc_label,
+            cd_icon,
+            cd_title,
+            cd_time,
+            rows,
+            move_action,
+            popover,
+        });
+    }
+
+    // Terapkan state X11 setelah window ter-map (beberapa kali untuk
+    // memastikan window manager sudah menerima map request).
+    let win_ref = window.clone();
+    glib::timeout_add_local_once(Duration::from_millis(80), move || {
+        if let Some(xid) = x11::gtk_window_xid(&win_ref) {
+            let _ = x11::set_widget_states(xid);
+        }
+    });
+    let win_ref = window.clone();
+    glib::timeout_add_local_once(Duration::from_millis(350), move || {
+        if let Some(xid) = x11::gtk_window_xid(&win_ref) {
+            let _ = x11::set_widget_states(xid);
+        }
+    });
+    let win_ref = window.clone();
+    let shared2 = shared.clone();
+    glib::timeout_add_local_once(Duration::from_millis(900), move || {
+        if let Some(xid) = x11::gtk_window_xid(&win_ref) {
+            let _ = x11::set_widget_states(xid);
+        }
+        let mut st = shared2.borrow_mut();
+        st.position_widget();
+    });
+
+    window.connect_map(|win| {
+        let win = win.clone();
+        glib::timeout_add_local_once(Duration::from_millis(60), move || {
+            if let Some(xid) = x11::gtk_window_xid(&win) {
+                let _ = x11::set_widget_states(xid);
+            }
+        });
+    });
+}
+
+/// Kirim notifikasi uji lalu keluar (dipakai saat hanya `--test-notification`
+/// dan widget belum berjalan).
+fn quit_app(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
+    // Bila dijalankan oleh systemd user service, hentikan service agar
+    // Restart=always tidak menghidupkan ulang widget setelah "Keluar".
+    if std::env::var("SHOLAT_WIDGET_SYSTEMD").ok().as_deref() == Some("1") {
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "stop", "--no-block", "sholat-widget.service"])
+            .spawn();
+    }
+    {
+        let st = shared.borrow();
+        if let Some(w) = &st.widget {
+            w.window.set_visible(false);
+        }
+        if let Some(su) = &st.settings_ui {
+            su.window.set_visible(false);
+        }
+    }
+    app.quit();
+}
+
+/// Jalankan fetch lokasi di thread terpisah; hasil dikirim lewat channel dan
+/// diproses pada tick berikutnya. `force = true` melewati cache 1 jam.
+pub fn spawn_location_fetch(shared: &Rc<RefCell<AppState>>, force: bool) {
+    let tx = {
+        let mut st = shared.borrow_mut();
+        if st.loc_fetching {
+            return;
+        }
+        st.loc_fetching = true;
+        st.last_auto_fetch = Local::now().timestamp();
+        st.loc_tx.clone()
+    };
+    std::thread::spawn(move || {
+        let loc = location::get_location(force);
+        let _ = tx.send(loc);
+    });
+}
+
+/// Terapkan perubahan konfigurasi dari Pengaturan: sanitasi, simpan, hitung
+/// ulang jadwal, live preview di widget, tulis status, dan reposisi bila perlu.
+pub fn commit_settings(
+    shared: &Rc<RefCell<AppState>>,
+    change: SettingsChange,
+    f: impl FnOnce(&mut AppState),
+) {
+    {
+        let mut st = shared.borrow_mut();
+        f(&mut st);
+        st.cfg.sanitize();
+        let _ = st.cfg.save();
+        if change.reset_override {
+            st.pos_override = None;
+        }
+        st.recompute();
+        st.refresh_ui();
+        st.last_status = None;
+        st.write_status();
+    }
+    if change.reposition {
+        for delay in [60u64, 220u64, 480u64] {
+            let shared2 = shared.clone();
+            glib::timeout_add_local_once(Duration::from_millis(delay), move || {
+                let mut st = shared2.borrow_mut();
+                st.position_widget();
+            });
+        }
+    }
+}
+
+/// Tick utama (2× per detik): hasil fetch lokasi, pergantian hari, hitung
+/// mundur, highlight, status JSON, notifikasi, dan auto-refresh lokasi per jam.
+fn on_tick(shared: &Rc<RefCell<AppState>>) {
+    let now = Local::now();
+    let mut need_spawn_auto = false;
+
+    {
+        let mut st = shared.borrow_mut();
+
+        // 1) Hasil fetch lokasi dari thread.
+        let mut got_location = false;
+        while let Ok(loc) = st.loc_rx.try_recv() {
+            st.loc_fetching = false;
+            st.auto_location = loc;
+            got_location = true;
+        }
+        let mut structural = got_location;
+        if got_location {
+            st.recompute();
+        }
+
+        // 2) Pergantian hari.
+        if st.date != now.date_naive() {
+            st.recompute();
+            structural = true;
+        }
+
+        // 3) Hitung mundur & sholat berikutnya.
+        let new_next = st.times.next_prayer(local_hours(&now));
+        let next_changed = new_next.name != st.next.name
+            || (new_next.time_hours - st.next.time_hours).abs() > 1e-9;
+        st.next = new_next;
+
+        if structural || next_changed {
+            st.refresh_ui();
+        } else if let Some(w) = &st.widget {
+            let text = hisab::format_countdown(st.next.remaining_secs);
+            if w.cd_time.label().as_str() != text {
+                w.cd_time.set_label(&text);
+            }
+        }
+
+        // 4) Status JSON untuk top bar.
+        st.write_status();
+
+        // 5) Notifikasi pengingat & tepat waktu (dengan deduplikasi).
+        {
+            let AppState {
+                cfg,
+                times,
+                notified,
+                ..
+            } = &mut *st;
+            notify::check_and_fire(cfg, times, &now, notified);
+        }
+
+        // 6) Watchdog state X11: pastikan BELOW/STICKY/SKIP_* selalu aktif
+        //    (window manager bisa melepasnya saat jendela teraktifkan).
+        st.tick_count = st.tick_count.wrapping_add(1);
+        if st.tick_count % 4 == 0 {
+            if let Some(w) = &st.widget {
+                if w.window.is_visible() {
+                    if let Some(xid) = x11::gtk_window_xid(&w.window) {
+                        let _ = x11::ensure_widget_states(xid);
+                    }
+                }
+            }
+        }
+
+        // 7) Auto-refresh lokasi tiap jam (hanya mode Otomatis).
+        if st.cfg.location_mode == LocationMode::Auto
+            && !st.loc_fetching
+            && now.timestamp() - st.last_auto_fetch >= 3600
+        {
+            need_spawn_auto = true;
+        }
+    }
+
+    if need_spawn_auto {
+        spawn_location_fetch(shared, false);
+    }
+}
+
+/// Buat state + widget bila belum ada, atau kembalikan yang sudah ada.
+fn ensure_state(
+    app: &gtk::Application,
+    cell: &Rc<RefCell<Option<Rc<RefCell<AppState>>>>>,
+) -> Rc<RefCell<AppState>> {
+    if let Some(existing) = cell.borrow().as_ref() {
+        return existing.clone();
+    }
+
+    let cfg = Config::load();
+    let auto_location = location::cached_or_fallback();
+    let (loc_tx, loc_rx) = mpsc::channel();
+    let now = Local::now();
+    let today = now.date_naive().format("%Y-%m-%d").to_string();
+    let notified = NotifiedStore::load_for(&today);
+
+    let css_provider = gtk::CssProvider::new();
+    if let Some(display) = gtk::gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &css_provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+
+    let initial_loc = match cfg.location_mode {
+        LocationMode::Auto => auto_location.clone(),
+        LocationMode::Manual => Location::manual(
+            &cfg.manual_location.name,
+            cfg.manual_location.lat,
+            cfg.manual_location.lon,
+            cfg.manual_location.elevation_m,
+        ),
+    };
+    let opts = HisabOptions {
+        ashar_method: cfg.ashar_method,
+        subuh_angle: cfg.subuh_angle,
+        isya_angle: cfg.isya_angle,
+        offsets_hours: cfg.offsets.to_hours(),
+    };
+    let times = PrayerTimes::compute_with(
+        now.date_naive(),
+        initial_loc.lat,
+        initial_loc.lon,
+        initial_loc.elevation_m,
+        Location::timezone_offset_hours(),
+        &opts,
+    );
+    let next = times.next_prayer(local_hours(&now));
+
+    let state = AppState {
+        cfg,
+        auto_location,
+        location: initial_loc,
+        times,
+        date: now.date_naive(),
+        next,
+        move_mode: false,
+        pos_override: None,
+        widget: None,
+        settings_ui: None,
+        loc_tx,
+        loc_rx,
+        loc_fetching: false,
+        last_auto_fetch: now.timestamp(),
+        last_status: None,
+        notified,
+        css_provider,
+        drag_origin: None,
+        drag_pointer_start: None,
+        drag_active: false,
+        drag_moved: false,
+        tick_count: 0,
+    };
+    let shared = Rc::new(RefCell::new(state));
+    *cell.borrow_mut() = Some(shared.clone());
+
+    build_widget(app, &shared);
+    {
+        let mut st = shared.borrow_mut();
+        st.refresh_ui();
+        st.write_status();
+    }
+
+    // Fetch lokasi otomatis (pakai cache bila masih segar) di background.
+    if shared.borrow().cfg.location_mode == LocationMode::Auto {
+        spawn_location_fetch(&shared, false);
+    }
+
+    let shared_tick = shared.clone();
+    glib::timeout_add_local(Duration::from_millis(500), move || {
+        on_tick(&shared_tick);
+        glib::ControlFlow::Continue
+    });
+
+    shared
+}
+
+/// Titik masuk semua invokasi (lokal maupun remote via D-Bus).
+fn dispatch(
+    app: &gtk::Application,
+    args: &[String],
+    cell: &Rc<RefCell<Option<Rc<RefCell<AppState>>>>>,
+) -> i32 {
+    let want_settings = args.iter().any(|a| a == "--settings" || a == "-s");
+    let want_test = args
+        .iter()
+        .any(|a| a == "--test-notification" || a == "--test-notify");
+
+    if want_test && cell.borrow().is_none() {
+        // Hanya minta notifikasi uji dan widget belum berjalan: kirim lalu keluar.
+        notify::send_test();
+        let app2 = app.clone();
+        glib::timeout_add_local_once(Duration::from_millis(120), move || {
+            app2.quit();
+        });
+        return 0;
+    }
+
+    let shared = ensure_state(app, cell);
+
+    if want_test {
+        notify::send_test();
+    }
+
+    if want_settings {
+        settings::open_settings(app, &shared);
+    } else if !want_test {
+        // Invokasi tanpa argumen: pastikan widget terlihat, kecuali pengguna
+        // mematikan opsi "Tampilkan widget di desktop".
+        let st = shared.borrow();
+        if st.cfg.show_widget {
+            if let Some(w) = &st.widget {
+                if !w.window.is_visible() {
+                    w.window.present();
+                }
+            }
+        }
+    }
+    0
+}
+
+fn main() -> glib::ExitCode {
+    let app = gtk::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
+        .build();
+
+    let cell: Rc<RefCell<Option<Rc<RefCell<AppState>>>>> = Rc::new(RefCell::new(None));
+
+    {
+        let cell = cell.clone();
+        app.connect_command_line(move |app, cmd| {
+            let args: Vec<String> = cmd
+                .arguments()
+                .into_iter()
+                .skip(1)
+                .map(|s| s.to_string_lossy().to_string())
+                .collect();
+            dispatch(app, &args, &cell)
+        });
+    }
+    {
+        let cell = cell.clone();
+        app.connect_activate(move |app| {
+            dispatch(app, &[], &cell);
+        });
+    }
+
+    app.run()
+}

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <radialGradient id="sun" cx="0.38" cy="0.34" r="0.78">
+      <stop offset="0" stop-color="#FFFFE0"/>
+      <stop offset="0.42" stop-color="#FFE066"/>
+      <stop offset="0.8" stop-color="#FFB300"/>
+      <stop offset="1" stop-color="#FF8F00"/>
+    </radialGradient>
+    <linearGradient id="horizon" x1="2" y1="0" x2="22" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F472B6"/>
+      <stop offset="0.5" stop-color="#FBBF24"/>
+      <stop offset="1" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <!-- Syuruq: matahari sudah terbit penuh di atas ufuk -->
+  <circle cx="12" cy="9.6" r="3.7" fill="url(#sun)"/>
+  <g stroke="#FFC233" stroke-width="1.8" stroke-linecap="round">
+    <path d="M12 4.4V2.2"/>
+    <path d="M16.6 5.4l1.5-1.5"/>
+    <path d="M7.4 5.4L5.9 3.9"/>
+    <path d="M17.2 9.6h2.2"/>
+    <path d="M6.8 9.6H4.6"/>
+    <path d="M15.9 13.7l1.5 1.5"/>
+    <path d="M8.1 13.7l-1.5 1.5"/>
+  </g>
+  <path d="M2.5 19.5h19" stroke="url(#horizon)" stroke-width="2.1" stroke-linecap="round"/>
+</svg>
