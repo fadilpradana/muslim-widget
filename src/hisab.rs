@@ -427,6 +427,50 @@ mod tests {
     }
 
     #[test]
+    fn validate_against_kemenag_reference_baturaja_and_jakarta() {
+        // Referensi: Aladhan API method=20 (Kemenag RI), tanpa ihtiyat & tanpa dip elevasi.
+        // Baturaja Timur, OKU (-4.12, 104.17, 50 m), 22 Des 2026:
+        // Imsak 04:16, Fajr 04:26, Sunrise 05:51, Dhuhr 12:02, Asr 15:29,
+        // Maghrib 18:13, Isha 19:28.
+        // Dengan ihtiyat 2 mnt + dip 50 m (~1 mnt): Imsak = Fajr-8 = 04:18,
+        // Subuh/Dzuhur/Ashar/Isya = referensi + 2 mnt, Terbit = Sunrise - 3 mnt,
+        // Maghrib = referensi + 3 mnt.
+        let p = PrayerTimes::compute(
+            NaiveDate::from_ymd_opt(2026, 12, 22).unwrap(),
+            -4.12,
+            104.17,
+            50.0,
+            7.0,
+        );
+        assert_eq!(format_hhmm(p.imsak), "04:18");
+        assert_eq!(format_hhmm(p.subuh), "04:28");
+        assert_eq!(format_hhmm(p.terbit), "05:48");
+        assert_eq!(format_hhmm(p.syuruq), "06:03");
+        assert_eq!(format_hhmm(p.dzuhur), "12:04");
+        assert_eq!(format_hhmm(p.ashar), "15:31");
+        assert_eq!(format_hhmm(p.maghrib), "18:16");
+        assert_eq!(format_hhmm(p.isya), "19:30");
+
+        // Jakarta (-6.2088, 106.8456, 10 m), 21 Jun 2026:
+        // Referensi Kemenag: Imsak 04:28, Fajr 04:38, Sunrise 06:01, Dhuhr 11:54,
+        // Asr 15:16, Maghrib 17:47, Isha 19:02.
+        let j = PrayerTimes::compute(
+            NaiveDate::from_ymd_opt(2026, 6, 21).unwrap(),
+            -6.2088,
+            106.8456,
+            10.0,
+            7.0,
+        );
+        assert_eq!(format_hhmm(j.imsak), "04:30");
+        assert_eq!(format_hhmm(j.subuh), "04:40");
+        assert_eq!(format_hhmm(j.terbit), "05:59");
+        assert_eq!(format_hhmm(j.dzuhur), "11:56");
+        assert_eq!(format_hhmm(j.ashar), "15:18");
+        assert_eq!(format_hhmm(j.maghrib), "17:50");
+        assert_eq!(format_hhmm(j.isya), "19:04");
+    }
+
+    #[test]
     fn hanafi_ashar_is_later_than_syafii() {
         let (date, lat, lon, elev, tz) = palembang();
         let syafii = PrayerTimes::compute(date, lat, lon, elev, tz);

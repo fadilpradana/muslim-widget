@@ -9,6 +9,7 @@
 //! Semua invokasi berikutnya diteruskan ke proses utama via `HANDLES_COMMAND_LINE`.
 
 mod config;
+mod hijri;
 mod hisab;
 mod icons;
 mod location;
