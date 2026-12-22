@@ -1,6 +1,6 @@
 //! Status JSON untuk indikator top bar GNOME Shell.
 //!
-//! File: `~/.cache/sholat_widget_status.json`
+//! File: `~/.cache/muslim_widget_status.json`
 //! Ekstensi `sholat-indicator@local` membaca file ini setiap detik.
 
 use serde::{Deserialize, Serialize};
@@ -24,15 +24,19 @@ pub struct StatusFile {
     pub next_time: String,
     pub countdown: String,
     pub location: String,
+    /// Tanggal Hijriah siap tampil (kosong bila disembunyikan).
+    pub hijri_date: String,
+    /// Opasitas panel dropdown top bar (0.0–1.0).
+    pub popup_opacity: f64,
     pub all_times: Vec<StatusRow>,
 }
 
-/// `~/.cache/sholat_widget_status.json`
+/// `~/.cache/muslim_widget_status.json`
 pub fn path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home)
         .join(".cache")
-        .join("sholat_widget_status.json")
+        .join("muslim_widget_status.json")
 }
 
 /// Tulis status secara atomik (tmp + rename). Mengembalikan `true` bila isi
@@ -64,7 +68,7 @@ mod tests {
 
     #[test]
     fn status_path_in_home_cache() {
-        assert!(path().ends_with(".cache/sholat_widget_status.json"));
+        assert!(path().ends_with(".cache/muslim_widget_status.json"));
     }
 
     #[test]
@@ -74,6 +78,8 @@ mod tests {
             next_time: "18.11".to_string(),
             countdown: "01:02:03".to_string(),
             location: "Palembang, Sumatera Selatan".to_string(),
+            hijri_date: "12 Rajab 1448 H".to_string(),
+            popup_opacity: 0.92,
             all_times: vec![StatusRow {
                 name: "Maghrib".to_string(),
                 time: "18.11".to_string(),
@@ -86,6 +92,8 @@ mod tests {
         assert_eq!(v["next_time"], "18.11");
         assert_eq!(v["countdown"], "01:02:03");
         assert_eq!(v["location"], "Palembang, Sumatera Selatan");
+        assert_eq!(v["hijri_date"], "12 Rajab 1448 H");
+        assert_eq!(v["popup_opacity"], 0.92);
         assert_eq!(v["all_times"][0]["name"], "Maghrib");
         assert_eq!(v["all_times"][0]["is_next"], true);
         assert_eq!(v["all_times"][0]["wajib"], true);

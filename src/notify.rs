@@ -3,9 +3,12 @@
 //! - Pengingat sebelum adzan (default 10 menit, bisa diubah/dimatikan).
 //! - Notifikasi tepat waktu sholat (bisa dimatikan).
 //! - Deduplikasi persisten dengan kunci `tanggal + nama_sholat + jenis_notif`
-//!   di `~/.cache/sholat_widget_notified.json`, sehingga notifikasi tidak
-//!   pernah terkirim dua kali untuk kejadian yang sama.
-//! - Pengiriman memakai `notify-rust`; jika gagal, fallback ke `notify-send`.
+//!   di `~/.cache/muslim_widget_notif.json`, sehingga notifikasi tidak pernah
+//!   terkirim dua kali untuk kejadian yang sama, bahkan setelah restart.
+//! - Pengiriman memakai `notify-rust` (appname "Muslim Widget"); jika gagal,
+//!   fallback ke `notify-send`.
+//! - Toleransi sempit (<= 60 detik) di sekitar waktu pemicu mencegah
+//!   notifikasi terlewat saat laptop tidur ditembakkan bertubi-tubi ketika bangun.
 
 use crate::config::{format_hhmm_sep, Config};
 use crate::hisab::PrayerTimes;
@@ -16,7 +19,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-const APP_NAME: &str = "Jadwal Sholat";
+const APP_NAME: &str = "Muslim Widget";
 const APP_ICON: &str = "preferences-system-time";
 
 /// Path penyimpanan deduplikasi notifikasi.
@@ -24,7 +27,7 @@ pub fn store_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home)
         .join(".cache")
-        .join("sholat_widget_notified.json")
+        .join("muslim_widget_notif.json")
 }
 
 /// Kumpulan kunci notifikasi yang sudah pernah dikirim.
@@ -146,8 +149,8 @@ pub fn send(summary: &str, body: &str) -> bool {
 /// Notifikasi uji coba (dipanggil dari Pengaturan atau `--test-notification`).
 pub fn send_test() -> bool {
     send(
-        "Jadwal Sholat — Uji Notifikasi",
-        "Notifikasi berfungsi. Pengingat sebelum adzan & notifikasi tepat waktu sholat akan muncul seperti ini.",
+        "Muslim Widget — Tes Notifikasi",
+        "Notifikasi berfungsi. Pengingat sebelum adzan & notifikasi tepat waktu salat akan muncul seperti ini.",
     )
 }
 
@@ -155,22 +158,34 @@ pub fn send_test() -> bool {
 pub fn send_before(name: &str, minutes_left: i64, time_str: &str) -> bool {
     let summary = format!("Pengingat: {name} {minutes_left} menit lagi");
     let body = format!(
-        "Waktu sholat {name} pukul {time_str} akan tiba dalam {minutes_left} menit. Bersiaplah untuk menunaikan sholat."
+        "Waktu salat {name} pukul {time_str} akan tiba dalam {minutes_left} menit. Bersiaplah untuk menunaikan salat."
     );
     send(&summary, &body)
 }
 
 /// Notifikasi tepat saat masuk waktu sholat.
 pub fn send_at_time(name: &str, time_str: &str) -> bool {
-    let summary = format!("Waktu {name} telah tiba");
-    let body = format!("Sudah masuk waktu sholat {name} pukul {time_str}. Mari tinggalkan sejenak aktivitas untuk sholat.");
+    let summary = format!("Waktu salat {name} telah tiba");
+    let body = format!("Sudah masuk waktu salat {name} pukul {time_str}. Mari tinggalkan sejenak aktivitas untuk salat.");
     send(&summary, &body)
+}
+
+/// Jendela toleransi pengingat sebelum: hanya saat momen `T - menit` baru saja
+/// terlewati (0..=60 detik setelah momen pemicu). Jika laptop bangun dari tidur
+/// jauh setelah momen pemicu, pengingat lama tidak ditembakkan.
+pub fn before_due(secs_to: i64, before_secs: i64) -> bool {
+    secs_to > 0 && secs_to <= before_secs && before_secs - secs_to <= 60
+}
+
+/// Jendela toleransi tepat waktu: `0..=60` detik setelah jadwal.
+pub fn at_due(secs_since: i64) -> bool {
+    (0..=60).contains(&secs_since)
 }
 
 /// Periksa jadwal & kirim notifikasi yang jatuh tempo pada tick ini.
 ///
-/// - Pengingat sebelum: `0 < sisa_detik <= menit_pengingat * 60`.
-/// - Tepat waktu: `0 <= lewat_detik < 180` (toleransi 3 menit).
+/// - Pengingat sebelum: dalam 60 detik setelah momen `T - menit_pengingat`.
+/// - Tepat waktu: `0..=60` detik setelah jadwal.
 /// - Setiap kejadian hanya dikirim sekali per `tanggal|nama|jenis`.
 /// - Menyertakan pengingat Subuh hari berikutnya agar tetap berbunyi setelah Isya.
 pub fn check_and_fire(
@@ -211,7 +226,7 @@ pub fn check_and_fire(
         let secs_to = target - now_epoch;
 
         // 1) Pengingat sebelum adzan.
-        if cfg.notify_before_enabled && secs_to > 0 && secs_to <= before_secs {
+        if cfg.notify_before_enabled && before_due(secs_to, before_secs) {
             let key = format!("{day}|{name}|before");
             if !store.contains(&key) {
                 let minutes_left = ((secs_to + 59) / 60).max(1);
@@ -227,7 +242,7 @@ pub fn check_and_fire(
         // 2) Tepat masuk waktu sholat (hanya untuk jadwal hari ini).
         if cfg.notify_at_time && day == today_str {
             let secs_since = -secs_to;
-            if (0..180).contains(&secs_since) {
+            if at_due(secs_since) {
                 let key = format!("{day}|{name}|at");
                 if !store.contains(&key) {
                     let time_str = format_hhmm_sep(hours, sep);
@@ -291,6 +306,53 @@ mod tests {
 
     #[test]
     fn store_path_in_home_cache() {
-        assert!(store_path().ends_with(".cache/sholat_widget_notified.json"));
+        assert!(store_path().ends_with(".cache/muslim_widget_notif.json"));
+    }
+
+    #[test]
+    fn tolerance_windows_are_narrow() {
+        // Pengingat 10 menit: hanya 60 detik setelah momen T-10m.
+        assert!(before_due(600, 600));
+        assert!(before_due(541, 600));
+        assert!(before_due(540, 600));
+        assert!(!before_due(539, 600));
+        assert!(!before_due(300, 600));
+        assert!(!before_due(601, 600));
+        assert!(!before_due(0, 600));
+        // Tepat waktu: 0..=60 detik setelah jadwal.
+        assert!(at_due(0));
+        assert!(at_due(60));
+        assert!(!at_due(61));
+        assert!(!at_due(180));
+        assert!(!at_due(-1));
+    }
+
+    #[test]
+    fn missed_events_after_sleep_are_not_fired() {
+        use chrono::TimeZone;
+        let path = temp_path("sleep");
+        let times = PrayerTimes {
+            imsak: 4.3,
+            subuh: 4.5,
+            terbit: 5.8,
+            syuruq: 6.0,
+            dzuhur: 12.0,
+            ashar: 15.4,
+            maghrib: 18.2,
+            isya: 19.5,
+        };
+        let mut cfg = Config::default();
+        // Semua fitur notifikasi aktif.
+        cfg.notify_before_enabled = true;
+        cfg.notify_before_minutes = 10;
+        cfg.notify_at_time = true;
+        let mut store = NotifiedStore::load_from(path.clone(), "2026-12-22");
+        // Bangun 5 menit setelah Subuh (04:35): jendela sebelum (04:20) dan
+        // tepat waktu (04:30) sudah lewat jauh → tidak ada yang dikirim.
+        let now = Local.with_ymd_and_hms(2026, 12, 22, 4, 35, 0).unwrap();
+        let sent = check_and_fire(&cfg, &times, &now, &mut store);
+        assert_eq!(sent, 0);
+        assert_eq!(store.len(), 0);
+        let _ = fs::remove_file(path);
     }
 }

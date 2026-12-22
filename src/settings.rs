@@ -1,8 +1,8 @@
-//! Jendela Pengaturan dengan live preview ke widget wallpaper.
+//! Jendela Pengaturan Muslim Widget dengan 6 tab dan live preview ke widget.
 //!
 //! Semua kontrol langsung memanggil `commit_settings` sehingga perubahan
-//! tersimpan ke `~/.config/sholat-widget/config.json`, jadwal dihitung ulang,
-//! dan widget di wallpaper langsung berubah tanpa menekan tombol Simpan.
+//! tersimpan otomatis ke `~/.config/muslim-widget/config.json`, jadwal dihitung
+//! ulang, dan widget di desktop langsung berubah tanpa tombol Simpan.
 
 #![allow(deprecated)] // GtkColorButton masih tersedia & berfungsi di GTK 4.14
 
@@ -40,6 +40,8 @@ pub struct SettingsUi {
     notify_at: gtk::Switch,
     opacity: gtk::Scale,
     opacity_val: gtk::Label,
+    popup_opacity: gtk::Scale,
+    popup_opacity_val: gtk::Label,
     bg_btn: gtk::ColorButton,
     text_btn: gtk::ColorButton,
     accent_btn: gtk::ColorButton,
@@ -54,6 +56,9 @@ pub struct SettingsUi {
     margin_y: gtk::SpinButton,
     separator: gtk::DropDown,
     show_widget: gtk::Switch,
+    show_title: gtk::Switch,
+    show_hijri: gtk::Switch,
+    hijri_offset: gtk::SpinButton,
     show_imsak: gtk::Switch,
     show_terbit: gtk::Switch,
     show_syuruq: gtk::Switch,
@@ -96,6 +101,16 @@ pub fn sync_all(shared: &Rc<RefCell<AppState>>, ui: &SettingsUi) {
 
     ui.syncing.set(true);
 
+    // Umum
+    ui.show_title.set_active(cfg.show_title);
+    ui.show_hijri.set_active(cfg.show_hijri);
+    ui.hijri_offset.set_value(cfg.hijri_offset_days as f64);
+    ui.show_imsak.set_active(cfg.show_imsak);
+    ui.show_terbit.set_active(cfg.show_terbit);
+    ui.show_syuruq.set_active(cfg.show_syuruq);
+    ui.separator.set_selected(cfg.time_separator.index());
+
+    // Hisab
     ui.ashar_drop.set_selected(cfg.ashar_method.index());
     for (i, spin) in ui.offsets.iter().enumerate() {
         spin.set_value(cfg.offsets.get(i) as f64);
@@ -103,6 +118,7 @@ pub fn sync_all(shared: &Rc<RefCell<AppState>>, ui: &SettingsUi) {
     ui.subuh_angle.set_value(cfg.subuh_angle);
     ui.isya_angle.set_value(cfg.isya_angle);
 
+    // Lokasi
     ui.loc_mode.set_selected(cfg.location_mode.index());
     ui.manual_name.set_text(&cfg.manual_location.name);
     ui.manual_lat.set_value(cfg.manual_location.lat);
@@ -113,6 +129,7 @@ pub fn sync_all(shared: &Rc<RefCell<AppState>>, ui: &SettingsUi) {
     ui.auto_note
         .set_label(&format!("Lokasi otomatis saat ini: {auto_label}"));
 
+    // Notifikasi
     ui.notify_before.set_active(cfg.notify_before_enabled);
     ui.notify_before_min
         .set_value(cfg.notify_before_minutes as f64);
@@ -120,14 +137,17 @@ pub fn sync_all(shared: &Rc<RefCell<AppState>>, ui: &SettingsUi) {
         .set_sensitive(cfg.notify_before_enabled);
     ui.notify_at.set_active(cfg.notify_at_time);
 
+    // Tampilan
     let opacity_pct = (cfg.opacity * 100.0).round();
     ui.opacity.set_value(opacity_pct);
     ui.opacity_val.set_label(&format!("{opacity_pct:.0}%"));
+    let popup_pct = (cfg.popup_opacity * 100.0).round();
+    ui.popup_opacity.set_value(popup_pct);
+    ui.popup_opacity_val.set_label(&format!("{popup_pct:.0}%"));
     ui.bg_btn.set_rgba(&theme::gdk_rgba(&cfg.bg_color, 1.0));
     ui.text_btn.set_rgba(&theme::gdk_rgba(&cfg.text_color, 1.0));
     ui.accent_btn
         .set_rgba(&theme::gdk_rgba(&cfg.accent_color, 1.0));
-
     ui.radius.set_value(cfg.border_radius);
     ui.radius_val.set_label(&format!("{:.0}px", cfg.border_radius));
     ui.padding.set_value(cfg.padding);
@@ -136,14 +156,11 @@ pub fn sync_all(shared: &Rc<RefCell<AppState>>, ui: &SettingsUi) {
     ui.font_scale.set_value(font_pct);
     ui.font_scale_val.set_label(&format!("{font_pct:.0}%"));
 
+    // Posisi Widget
+    ui.show_widget.set_active(cfg.show_widget);
     ui.position.set_selected(cfg.position.index());
     ui.margin_x.set_value(cfg.margin_x as f64);
     ui.margin_y.set_value(cfg.margin_y as f64);
-    ui.separator.set_selected(cfg.time_separator.index());
-    ui.show_widget.set_active(cfg.show_widget);
-    ui.show_imsak.set_active(cfg.show_imsak);
-    ui.show_terbit.set_active(cfg.show_terbit);
-    ui.show_syuruq.set_active(cfg.show_syuruq);
 
     ui.syncing.set(false);
 }
@@ -169,6 +186,18 @@ fn section(title: &str, desc: &str) -> (gtk::Box, gtk::Box) {
     let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
     sec.append(&body);
     (sec, body)
+}
+
+fn make_tab(title: &str) -> (gtk::ScrolledWindow, gtk::Box) {
+    let scrolled = gtk::ScrolledWindow::new();
+    scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scrolled.set_hexpand(true);
+    scrolled.set_vexpand(true);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 14);
+    root.add_css_class("tab-root");
+    scrolled.set_child(Some(&root));
+    let _ = title;
+    (scrolled, root)
 }
 
 fn field_row(label: &str, control: &impl IsA<gtk::Widget>) -> gtk::Box {
@@ -216,7 +245,7 @@ fn make_scale(min: f64, max: f64, step: f64) -> gtk::Scale {
     let sc = gtk::Scale::with_range(gtk::Orientation::Horizontal, min, max, step);
     sc.set_draw_value(false);
     sc.set_hexpand(true);
-    sc.set_size_request(190, -1);
+    sc.set_size_request(180, -1);
     sc.set_valign(gtk::Align::Center);
     sc
 }
@@ -257,7 +286,29 @@ fn slider_row(
     (row, scale, val)
 }
 
-// ── Pembangun jendela ─────────────────────────────────────────────
+fn make_slider_cb(
+    shared: &Rc<RefCell<AppState>>,
+    syncing: &Rc<Cell<bool>>,
+    scale: &gtk::Scale,
+    value_label: &gtk::Label,
+    change: SettingsChange,
+    suffix: &'static str,
+    apply_val: impl Fn(&mut AppState, f64) + 'static,
+) {
+    let shared = shared.clone();
+    let syncing = syncing.clone();
+    let val = value_label.clone();
+    scale.connect_value_changed(move |s| {
+        if syncing.get() {
+            return;
+        }
+        let v = s.value().round();
+        val.set_label(&format!("{v:.0}{suffix}"));
+        commit_settings(&shared, change, |st| apply_val(st, v));
+    });
+}
+
+// ── Pembangun jendela Pengaturan ──────────────────────────────────
 
 fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<SettingsUi> {
     let cfg = shared.borrow().cfg.clone();
@@ -267,640 +318,812 @@ fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<
     let ui_slot: Rc<RefCell<Option<Weak<SettingsUi>>>> = Rc::new(RefCell::new(None));
 
     let window = gtk::ApplicationWindow::new(app);
-    window.set_title(Some("Pengaturan — Jadwal Sholat"));
-    window.set_default_size(520, 800);
+    window.set_title(Some("Muslim Widget — Pengaturan"));
+    window.set_default_size(640, 760);
     window.set_resizable(true);
     window.set_hide_on_close(true);
 
-    let scrolled = gtk::ScrolledWindow::new();
-    scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    scrolled.set_hexpand(true);
-    scrolled.set_vexpand(true);
-
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 14);
-    root.add_css_class("settings-root");
-    scrolled.set_child(Some(&root));
-    window.set_child(Some(&scrolled));
-
-    // ── Judul jendela ────────────────────────────────────────────
-    let heading = gtk::Label::new(Some("Pengaturan Jadwal Sholat"));
-    heading.add_css_class("settings-heading");
-    heading.set_halign(gtk::Align::Start);
-    root.append(&heading);
-    let sub = gtk::Label::new(Some(
-        "Perubahan langsung diterapkan (live preview) dan otomatis tersimpan. Metode default: Kemenag RI.",
-    ));
-    sub.add_css_class("settings-subheading");
-    sub.set_halign(gtk::Align::Start);
-    sub.set_xalign(0.0);
-    sub.set_wrap(true);
-    sub.set_max_width_chars(64);
-    root.append(&sub);
+    let notebook = gtk::Notebook::new();
+    notebook.set_tab_pos(gtk::PositionType::Top);
+    notebook.set_scrollable(true);
+    notebook.set_hexpand(true);
+    notebook.set_vexpand(true);
+    window.set_child(Some(&notebook));
 
     // ══════════════════════════════════════════════════════════════
-    // 1. Metode & Koreksi
+    // TAB 1 — UMUM
     // ══════════════════════════════════════════════════════════════
-    let (sec_metode, body_metode) = section(
-        "Metode & Koreksi",
-        "Default Kemenag RI: Subuh -20°, Isya -18°, Ashar Syafi'i, ihtiyat ±2 menit, Imsak 10 menit sebelum Subuh, Syuruq 15 menit setelah Terbit.",
-    );
-
-    let ashar_drop = gtk::DropDown::from_strings(&AsharMethod::LABELS);
-    ashar_drop.set_selected(cfg.ashar_method.index());
-    ashar_drop.set_valign(gtk::Align::Center);
-    body_metode.append(&field_row("Mazhab / Koreksi Ashar", &ashar_drop));
+    let (tab_umum, root_umum) = make_tab("Umum");
+    let show_title;
+    let show_hijri;
+    let hijri_offset;
+    let show_imsak;
+    let show_terbit;
+    let show_syuruq;
     {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        ashar_drop.connect_selected_notify(move |dd| {
-            let idx = dd.selected();
-            apply(&shared, &syncing, SettingsChange::NONE, |st| {
-                st.cfg.ashar_method = AsharMethod::from_index(idx);
-            });
-        });
-    }
+        let (sec, body) = section(
+            "Widget Desktop",
+            "Atur apa yang tampil di widget desktop. Perubahan langsung diterapkan (live preview) dan tersimpan otomatis.",
+        );
 
-    body_metode.append(&small_label(
-        "Koreksi menit manual per waktu (-15 s.d. +15 menit)",
-        "section-desc",
-    ));
-
-    let mut offsets: Vec<gtk::SpinButton> = Vec::new();
-    for (i, name) in ROW_NAMES.iter().enumerate() {
-        let spin = make_spin(-15.0, 15.0, 1.0, 0, 5);
-        spin.set_value(cfg.offsets.get(i) as f64);
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        let l = gtk::Label::new(Some(&format!("{name} (menit)")));
-        l.add_css_class("offset-label");
-        l.set_halign(gtk::Align::Start);
-        l.set_hexpand(true);
-        l.set_xalign(0.0);
-        row.append(&l);
-        row.append(&spin);
-        body_metode.append(&row);
+        show_title = make_switch(cfg.show_title);
+        body.append(&field_row("Tampilkan judul widget (Jadwal Salat)", &show_title));
         {
             let shared = shared.clone();
             let syncing = syncing.clone();
-            spin.connect_value_changed(move |s| {
-                let v = (s.value().round() as i32).clamp(-15, 15);
-                apply(&shared, &syncing, SettingsChange::NONE, |st| {
-                    st.cfg.offsets.set(i, v);
+            show_title.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
+                    st.cfg.show_title = on;
                 });
             });
         }
-        offsets.push(spin);
-    }
-    body_metode.append(&small_label(
-        "Syuruq = saat matahari sudah terbit penuh, dihitung 15 menit setelah Terbit (default). Offset Syuruq bisa disesuaikan di atas.",
-        "hint",
-    ));
 
-    let subuh_angle = make_spin(-30.0, -5.0, 0.5, 1, 6);
-    subuh_angle.set_value(cfg.subuh_angle);
-    body_metode.append(&field_row("Sudut Subuh (°)", &subuh_angle));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        subuh_angle.connect_value_changed(move |s| {
-            let v = s.value();
-            apply(&shared, &syncing, SettingsChange::NONE, |st| {
-                st.cfg.subuh_angle = v;
+        show_hijri = make_switch(cfg.show_hijri);
+        body.append(&field_row("Tampilkan tanggal Hijriah", &show_hijri));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            show_hijri.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
+                    st.cfg.show_hijri = on;
+                });
             });
-        });
-    }
+        }
 
-    let isya_angle = make_spin(-30.0, -5.0, 0.5, 1, 6);
-    isya_angle.set_value(cfg.isya_angle);
-    body_metode.append(&field_row("Sudut Isya (°)", &isya_angle));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        isya_angle.connect_value_changed(move |s| {
-            let v = s.value();
-            apply(&shared, &syncing, SettingsChange::NONE, |st| {
-                st.cfg.isya_angle = v;
+        hijri_offset = make_spin(-2.0, 2.0, 1.0, 0, 4);
+        hijri_offset.set_value(cfg.hijri_offset_days as f64);
+        body.append(&field_row(
+            "Koreksi hari Hijriah (-2 s.d. +2)",
+            &hijri_offset,
+        ));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            hijri_offset.connect_value_changed(move |s| {
+                let v = (s.value().round() as i32).clamp(-2, 2);
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.hijri_offset_days = v;
+                });
             });
-        });
-    }
-    body_metode.append(&small_label(
-        "Koreksi lanjutan opsional. Sudut negatif berarti di bawah ufuk; default Kemenag RI: Subuh -20.0°, Isya -18.0°.",
-        "hint",
-    ));
+        }
+        body.append(&small_label(
+            "Tanggal Hijriah dihitung 100% offline (algoritma Kuwaiti/Tabular Islamic). Gunakan koreksi -2..+2 hari untuk menyesuaikan dengan hasil rukyat/hisab pemerintah. Tanggal juga tampil di dropdown top bar.",
+            "hint",
+        ));
 
-    let reset_btn = gtk::Button::with_label("Reset ke Default Kemenag RI");
-    reset_btn.add_css_class("accent-button");
-    reset_btn.set_halign(gtk::Align::Start);
-    reset_btn.set_margin_top(2);
+        show_imsak = make_switch(cfg.show_imsak);
+        body.append(&field_row("Tampilkan baris Imsak di widget", &show_imsak));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            show_imsak.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
+                    st.cfg.show_imsak = on;
+                });
+            });
+        }
+
+        show_terbit = make_switch(cfg.show_terbit);
+        body.append(&field_row("Tampilkan baris Terbit di widget", &show_terbit));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            show_terbit.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
+                    st.cfg.show_terbit = on;
+                });
+            });
+        }
+
+        show_syuruq = make_switch(cfg.show_syuruq);
+        body.append(&field_row("Tampilkan baris Syuruq di widget", &show_syuruq));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            show_syuruq.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
+                    st.cfg.show_syuruq = on;
+                });
+            });
+        }
+
+        root_umum.append(&sec);
+    }
+    let separator;
     {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        let ui_slot = ui_slot.clone();
-        reset_btn.connect_clicked(move |_| {
-            if syncing.get() {
-                return;
-            }
+        let (sec, body) = section(
+            "Top Bar GNOME",
+            "Indikator top bar menampilkan sholat wajib berikutnya, mis. “Maghrib: 17.40”.",
+        );
+
+        separator = gtk::DropDown::from_strings(&TimeSeparator::LABELS);
+        separator.set_selected(cfg.time_separator.index());
+        separator.set_valign(gtk::Align::Center);
+        body.append(&field_row("Format jam di top bar", &separator));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            separator.connect_selected_notify(move |dd| {
+                let idx = dd.selected();
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.time_separator = TimeSeparator::from_index(idx);
+                });
+            });
+        }
+        body.append(&small_label(
+            "Contoh: “Maghrib: 17.40” (titik) atau “Maghrib: 17:40” (titik dua). Transparansi panel dropdown bisa diatur di tab Tampilan.",
+            "hint",
+        ));
+        root_umum.append(&sec);
+    }
+    {
+        let footer = small_label(
+            "Konfigurasi tersimpan di ~/.config/muslim-widget/config.json · Menutup jendela ini tidak mematikan widget maupun indikator top bar.",
+            "hint",
+        );
+        footer.set_margin_bottom(6);
+        root_umum.append(&footer);
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // TAB 2 — HISAB
+    // ══════════════════════════════════════════════════════════════
+    let ashar_drop;
+    let mut offsets: Vec<gtk::SpinButton> = Vec::new();
+    let subuh_angle;
+    let isya_angle;
+    let (tab_hisab, root_hisab) = make_tab("Hisab");
+    {
+        let (sec, body) = section(
+            "Hisab Kemenag RI (default)",
+            "Default Kemenag RI: Subuh -20°, Isya -18°, Ashar Syafi'i, ihtiyat ±2 menit, Imsak 10 menit sebelum Subuh, Syuruq 15 menit setelah Terbit. Terbit/Maghrib memakai refraksi 0,833° + dip 0,0347 × √elevasi.",
+        );
+        let badge = gtk::Label::new(Some("Metode aktif: Kemenag RI"));
+        badge.add_css_class("method-badge");
+        badge.set_halign(gtk::Align::Start);
+        body.append(&badge);
+
+        ashar_drop = gtk::DropDown::from_strings(&AsharMethod::LABELS);
+        ashar_drop.set_selected(cfg.ashar_method.index());
+        ashar_drop.set_valign(gtk::Align::Center);
+        body.append(&field_row("Mazhab / Koreksi Ashar", &ashar_drop));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            ashar_drop.connect_selected_notify(move |dd| {
+                let idx = dd.selected();
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.ashar_method = AsharMethod::from_index(idx);
+                });
+            });
+        }
+
+        body.append(&small_label(
+            "Koreksi menit manual per waktu (-15 s.d. +15 menit)",
+            "section-desc",
+        ));
+        for (i, name) in ROW_NAMES.iter().enumerate() {
+            let spin = make_spin(-15.0, 15.0, 1.0, 0, 5);
+            spin.set_value(cfg.offsets.get(i) as f64);
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            let l = gtk::Label::new(Some(&format!("{name} (menit)")));
+            l.add_css_class("offset-label");
+            l.set_halign(gtk::Align::Start);
+            l.set_hexpand(true);
+            l.set_xalign(0.0);
+            row.append(&l);
+            row.append(&spin);
+            body.append(&row);
             {
-                let mut st = shared.borrow_mut();
-                st.cfg.reset_kemenag_defaults();
-                st.cfg.sanitize();
-                let _ = st.cfg.save();
-                st.pos_override = None;
-                st.recompute();
-                st.refresh_ui();
-                st.last_status = None;
-                st.write_status();
+                let shared = shared.clone();
+                let syncing = syncing.clone();
+                spin.connect_value_changed(move |s| {
+                    let v = (s.value().round() as i32).clamp(-15, 15);
+                    apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                        st.cfg.offsets.set(i, v);
+                    });
+                });
             }
-            if let Some(ui) = ui_slot.borrow().as_ref().and_then(|w| w.upgrade()) {
-                sync_all(&shared, &ui);
-            }
-            refresh_auto_location(&shared);
-            schedule_reposition(&shared);
-        });
-    }
-    body_metode.append(&reset_btn);
-    body_metode.append(&small_label(
-        "Reset mengembalikan metode, offset, sudut, dan lokasi ke default Kemenag RI. Tampilan & notifikasi tidak diubah.",
-        "hint",
-    ));
-    root.append(&sec_metode);
+            offsets.push(spin);
+        }
+        body.append(&small_label(
+            "Syuruq = saat matahari sudah terbit penuh, dihitung 15 menit setelah Terbit (default). Offset Syuruq bisa disesuaikan di atas.",
+            "hint",
+        ));
 
-    // ══════════════════════════════════════════════════════════════
-    // 2. Lokasi
-    // ══════════════════════════════════════════════════════════════
-    let (sec_lokasi, body_lokasi) = section(
-        "Lokasi",
-        "Pilih deteksi otomatis via IP Geolocation (ip-api.com, cache 1 jam) atau isi koordinat manual.",
-    );
-
-    let loc_mode = gtk::DropDown::from_strings(&LocationMode::LABELS);
-    loc_mode.set_selected(cfg.location_mode.index());
-    loc_mode.set_valign(gtk::Align::Center);
-    body_lokasi.append(&field_row("Sumber lokasi", &loc_mode));
-
-    let auto_note = small_label(
-        &format!(
-            "Lokasi otomatis saat ini: {}",
-            shared.borrow().auto_location.label
-        ),
-        "hint",
-    );
-    body_lokasi.append(&auto_note);
-
-    let manual_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    manual_box.set_visible(cfg.location_mode == LocationMode::Manual);
-
-    let manual_name = gtk::Entry::new();
-    manual_name.set_text(&cfg.manual_location.name);
-    manual_name.set_placeholder_text(Some("contoh: Palembang"));
-    manual_name.set_width_chars(22);
-    manual_name.set_max_length(64);
-    manual_name.set_valign(gtk::Align::Center);
-    manual_box.append(&field_row("Nama Lokasi", &manual_name));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        manual_name.connect_changed(move |e| {
-            let text = e.text().to_string();
-            apply(&shared, &syncing, SettingsChange::NONE, |st| {
-                st.cfg.manual_location.name = text;
+        subuh_angle = make_spin(-30.0, -5.0, 0.5, 1, 6);
+        subuh_angle.set_value(cfg.subuh_angle);
+        body.append(&field_row("Sudut Subuh (°)", &subuh_angle));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            subuh_angle.connect_value_changed(move |s| {
+                let v = s.value();
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.subuh_angle = v;
+                });
             });
-        });
-    }
+        }
 
-    let manual_lat = make_spin(-90.0, 90.0, 0.01, 4, 10);
-    manual_lat.set_value(cfg.manual_location.lat);
-    manual_box.append(&field_row("Lintang / Latitude (°)", &manual_lat));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        manual_lat.connect_value_changed(move |s| {
-            let v = s.value();
-            apply(&shared, &syncing, SettingsChange::NONE, |st| {
-                st.cfg.manual_location.lat = v;
+        isya_angle = make_spin(-30.0, -5.0, 0.5, 1, 6);
+        isya_angle.set_value(cfg.isya_angle);
+        body.append(&field_row("Sudut Isya (°)", &isya_angle));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            isya_angle.connect_value_changed(move |s| {
+                let v = s.value();
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.isya_angle = v;
+                });
             });
-        });
-    }
+        }
+        body.append(&small_label(
+            "Koreksi lanjutan opsional. Sudut negatif berarti di bawah ufuk; default Kemenag RI: Subuh -20.0°, Isya -18.0°.",
+            "hint",
+        ));
 
-    let manual_lon = make_spin(-180.0, 180.0, 0.01, 4, 10);
-    manual_lon.set_value(cfg.manual_location.lon);
-    manual_box.append(&field_row("Bujur / Longitude (°)", &manual_lon));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        manual_lon.connect_value_changed(move |s| {
-            let v = s.value();
-            apply(&shared, &syncing, SettingsChange::NONE, |st| {
-                st.cfg.manual_location.lon = v;
-            });
-        });
-    }
-
-    let manual_elev = make_spin(-500.0, 5000.0, 10.0, 0, 8);
-    manual_elev.set_value(cfg.manual_location.elevation_m);
-    manual_box.append(&field_row("Elevasi (meter)", &manual_elev));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        manual_elev.connect_value_changed(move |s| {
-            let v = s.value();
-            apply(&shared, &syncing, SettingsChange::NONE, |st| {
-                st.cfg.manual_location.elevation_m = v;
-            });
-        });
-    }
-    body_lokasi.append(&manual_box);
-    body_lokasi.append(&small_label(
-        "Elevasi memengaruhi koreksi dip 0.0347 × √elevasi (meter) untuk Terbit & Maghrib.",
-        "hint",
-    ));
-
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        let manual_box = manual_box.clone();
-        loc_mode.connect_selected_notify(move |dd| {
-            let mode = LocationMode::from_index(dd.selected());
-            manual_box.set_visible(mode == LocationMode::Manual);
-            apply(&shared, &syncing, SettingsChange::NONE, |st| {
-                st.cfg.location_mode = mode;
-            });
-            if mode == LocationMode::Auto {
+        let reset_btn = gtk::Button::with_label("Reset ke Default Kemenag");
+        reset_btn.add_css_class("accent-button");
+        reset_btn.set_halign(gtk::Align::Start);
+        reset_btn.set_margin_top(2);
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            let ui_slot = ui_slot.clone();
+            reset_btn.connect_clicked(move |_| {
+                if syncing.get() {
+                    return;
+                }
+                {
+                    let mut st = shared.borrow_mut();
+                    st.cfg.reset_kemenag_defaults();
+                    st.cfg.widget_x = None;
+                    st.cfg.widget_y = None;
+                    st.cfg.sanitize();
+                    let _ = st.cfg.save();
+                    st.pos_override = None;
+                    st.recompute();
+                    st.refresh_ui();
+                    st.last_status = None;
+                    st.write_status();
+                }
+                if let Some(ui) = ui_slot.borrow().as_ref().and_then(|w| w.upgrade()) {
+                    sync_all(&shared, &ui);
+                }
                 refresh_auto_location(&shared);
-            }
-        });
+                schedule_reposition(&shared);
+            });
+        }
+        body.append(&reset_btn);
+        body.append(&small_label(
+            "Reset mengembalikan metode, offset, sudut, dan lokasi ke default Kemenag RI. Tampilan, notifikasi, dan preferensi lain tidak diubah.",
+            "hint",
+        ));
+        root_hisab.append(&sec);
     }
-    root.append(&sec_lokasi);
 
     // ══════════════════════════════════════════════════════════════
-    // 3. Notifikasi
+    // TAB 3 — LOKASI
     // ══════════════════════════════════════════════════════════════
-    let (sec_notif, body_notif) = section(
-        "Notifikasi",
-        "Notifikasi desktop untuk sholat wajib (Subuh, Dzuhur, Ashar, Maghrib, Isya). Setiap notifikasi hanya dikirim sekali per waktu.",
-    );
-
-    let notify_before = make_switch(cfg.notify_before_enabled);
-    body_notif.append(&field_row(
-        "Aktifkan pengingat sebelum adzan",
-        &notify_before,
-    ));
-    let notify_before_min = make_spin(1.0, 120.0, 1.0, 0, 5);
-    notify_before_min.set_value(cfg.notify_before_minutes as f64);
-    notify_before_min.set_sensitive(cfg.notify_before_enabled);
-    body_notif.append(&field_row(
-        "Menit pengingat sebelum adzan",
-        &notify_before_min,
-    ));
+    let loc_mode;
+    let manual_box;
+    let manual_name;
+    let manual_lat;
+    let manual_lon;
+    let manual_elev;
+    let auto_note;
+    let (tab_lokasi, root_lokasi) = make_tab("Lokasi");
     {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        let spin = notify_before_min.clone();
-        notify_before.connect_active_notify(move |sw| {
-            let on = sw.is_active();
-            spin.set_sensitive(on);
-            apply(&shared, &syncing, SettingsChange::NONE, |st| {
-                st.cfg.notify_before_enabled = on;
+        let (sec, body) = section(
+            "Lokasi",
+            "Pilih Manual (sangat disarankan bila IP ISP meleset ke ibu kota provinsi) atau Otomatis via IP Geolocation.",
+        );
+
+        loc_mode = gtk::DropDown::from_strings(&LocationMode::LABELS);
+        loc_mode.set_selected(cfg.location_mode.index());
+        loc_mode.set_valign(gtk::Align::Center);
+        body.append(&field_row("Sumber lokasi", &loc_mode));
+
+        auto_note = small_label(
+            &format!(
+                "Lokasi otomatis saat ini: {}",
+                shared.borrow().auto_location.label
+            ),
+            "hint",
+        );
+        body.append(&auto_note);
+
+        let refresh_btn = gtk::Button::with_label("Refresh Lokasi Sekarang");
+        refresh_btn.set_halign(gtk::Align::Start);
+        {
+            let shared = shared.clone();
+            let note = auto_note.clone();
+            refresh_btn.connect_clicked(move |_| {
+                note.set_label("Memperbarui lokasi otomatis di latar…");
+                spawn_location_fetch(&shared, true);
             });
-        });
-    }
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        notify_before_min.connect_value_changed(move |s| {
-            let v = (s.value().round() as i64).clamp(1, 120);
-            apply(&shared, &syncing, SettingsChange::NONE, |st| {
-                st.cfg.notify_before_minutes = v;
+        }
+        body.append(&refresh_btn);
+        body.append(&small_label(
+            "Mode Manual memakai koordinat di bawah; tombol Refresh hanya memperbarui lokasi otomatis (IP).",
+            "hint",
+        ));
+
+        manual_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        manual_box.set_visible(cfg.location_mode == LocationMode::Manual);
+
+        manual_name = gtk::Entry::new();
+        manual_name.set_text(&cfg.manual_location.name);
+        manual_name.set_placeholder_text(Some("contoh: Baturaja Timur"));
+        manual_name.set_width_chars(22);
+        manual_name.set_max_length(64);
+        manual_name.set_valign(gtk::Align::Center);
+        manual_box.append(&field_row("Nama Lokasi", &manual_name));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            manual_name.connect_changed(move |e| {
+                let text = e.text().to_string();
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.manual_location.name = text;
+                });
             });
-        });
-    }
+        }
 
-    let notify_at = make_switch(cfg.notify_at_time);
-    body_notif.append(&field_row(
-        "Notifikasi tepat waktu sholat",
-        &notify_at,
-    ));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        notify_at.connect_active_notify(move |sw| {
-            let on = sw.is_active();
-            apply(&shared, &syncing, SettingsChange::NONE, |st| {
-                st.cfg.notify_at_time = on;
+        manual_lat = make_spin(-90.0, 90.0, 0.01, 4, 10);
+        manual_lat.set_value(cfg.manual_location.lat);
+        manual_box.append(&field_row("Lintang / Latitude (°)", &manual_lat));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            manual_lat.connect_value_changed(move |s| {
+                let v = s.value();
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.manual_location.lat = v;
+                });
             });
-        });
-    }
+        }
 
-    let test_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    let test_btn = gtk::Button::with_label("Kirim Notifikasi Uji");
-    let test_note = gtk::Label::new(Some(""));
-    test_note.add_css_class("hint");
-    test_note.set_halign(gtk::Align::Start);
-    test_note.set_hexpand(true);
-    test_note.set_wrap(true);
-    test_note.set_xalign(0.0);
-    test_row.append(&test_btn);
-    test_row.append(&test_note);
-    body_notif.append(&test_row);
-    {
-        let note = test_note.clone();
-        test_btn.connect_clicked(move |_| {
-            if crate::notify::send_test() {
-                note.set_label("Terkirim — cek notifikasi di pojok layar.");
-            } else {
-                note.set_label("Gagal mengirim. Pastikan layanan notifikasi desktop aktif.");
-            }
-        });
-    }
-    root.append(&sec_notif);
-
-    // ══════════════════════════════════════════════════════════════
-    // 4. Tampilan & Gaya
-    // ══════════════════════════════════════════════════════════════
-    let (sec_tampilan, body_tampilan) = section(
-        "Tampilan & Gaya",
-        "Kustomisasi kartu widget di wallpaper. Perubahan langsung terlihat (live preview).",
-    );
-
-    let opacity_pct = (cfg.opacity * 100.0).round();
-    let (row, opacity, opacity_val) = slider_row(
-        "Transparansi background",
-        0.0,
-        100.0,
-        1.0,
-        opacity_pct,
-        &format!("{opacity_pct:.0}%"),
-    );
-    body_tampilan.append(&row);
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        let val = opacity_val.clone();
-        opacity.connect_value_changed(move |s| {
-            if syncing.get() {
-                return;
-            }
-            let p = s.value().round();
-            val.set_label(&format!("{p:.0}%"));
-            commit_settings(&shared, SettingsChange::RELAYOUT, |st| {
-                st.cfg.opacity = p / 100.0;
+        manual_lon = make_spin(-180.0, 180.0, 0.01, 4, 10);
+        manual_lon.set_value(cfg.manual_location.lon);
+        manual_box.append(&field_row("Bujur / Longitude (°)", &manual_lon));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            manual_lon.connect_value_changed(move |s| {
+                let v = s.value();
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.manual_location.lon = v;
+                });
             });
-        });
-    }
+        }
 
-    let bg_btn = make_color_button(&cfg.bg_color, "Warna background");
-    body_tampilan.append(&field_row("Warna background", &bg_btn));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        bg_btn.connect_color_set(move |btn| {
-            let hex = theme::hex_from_gdk(&btn.rgba());
-            apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
-                st.cfg.bg_color = hex;
+        manual_elev = make_spin(-500.0, 5000.0, 10.0, 0, 8);
+        manual_elev.set_value(cfg.manual_location.elevation_m);
+        manual_box.append(&field_row("Elevasi (meter)", &manual_elev));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            manual_elev.connect_value_changed(move |s| {
+                let v = s.value();
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.manual_location.elevation_m = v;
+                });
             });
-        });
-    }
+        }
+        body.append(&manual_box);
+        body.append(&small_label(
+            "Elevasi memengaruhi koreksi dip 0,0347 × √elevasi (meter) untuk Terbit & Maghrib. Koordinat contoh Baturaja Timur, OKU: -4.12, 104.17, 50 m.",
+            "hint",
+        ));
 
-    let text_btn = make_color_button(&cfg.text_color, "Warna teks utama");
-    body_tampilan.append(&field_row("Warna teks utama", &text_btn));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        text_btn.connect_color_set(move |btn| {
-            let hex = theme::hex_from_gdk(&btn.rgba());
-            apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
-                st.cfg.text_color = hex;
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            let manual_box = manual_box.clone();
+            loc_mode.connect_selected_notify(move |dd| {
+                let mode = LocationMode::from_index(dd.selected());
+                manual_box.set_visible(mode == LocationMode::Manual);
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.location_mode = mode;
+                });
+                if mode == LocationMode::Auto {
+                    refresh_auto_location(&shared);
+                }
             });
-        });
+        }
+        root_lokasi.append(&sec);
     }
-
-    let accent_btn = make_color_button(&cfg.accent_color, "Warna aksen / highlight");
-    body_tampilan.append(&field_row("Warna aksen / highlight", &accent_btn));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        accent_btn.connect_color_set(move |btn| {
-            let hex = theme::hex_from_gdk(&btn.rgba());
-            apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
-                st.cfg.accent_color = hex;
-            });
-        });
-    }
-
-    let (row, radius, radius_val) = slider_row(
-        "Border radius",
-        0.0,
-        40.0,
-        1.0,
-        cfg.border_radius,
-        &format!("{:.0}px", cfg.border_radius),
-    );
-    body_tampilan.append(&row);
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        let val = radius_val.clone();
-        radius.connect_value_changed(move |s| {
-            if syncing.get() {
-                return;
-            }
-            let v = s.value().round();
-            val.set_label(&format!("{v:.0}px"));
-            commit_settings(&shared, SettingsChange::RELAYOUT, |st| {
-                st.cfg.border_radius = v;
-            });
-        });
-    }
-
-    let (row, padding, padding_val) = slider_row(
-        "Padding",
-        4.0,
-        32.0,
-        1.0,
-        cfg.padding,
-        &format!("{:.0}px", cfg.padding),
-    );
-    body_tampilan.append(&row);
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        let val = padding_val.clone();
-        padding.connect_value_changed(move |s| {
-            if syncing.get() {
-                return;
-            }
-            let v = s.value().round();
-            val.set_label(&format!("{v:.0}px"));
-            commit_settings(&shared, SettingsChange::RELAYOUT, |st| {
-                st.cfg.padding = v;
-            });
-        });
-    }
-
-    let font_pct = (cfg.font_scale * 100.0).round();
-    let (row, font_scale, font_scale_val) = slider_row(
-        "Skala font",
-        75.0,
-        150.0,
-        5.0,
-        font_pct,
-        &format!("{font_pct:.0}%"),
-    );
-    body_tampilan.append(&row);
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        let val = font_scale_val.clone();
-        font_scale.connect_value_changed(move |s| {
-            if syncing.get() {
-                return;
-            }
-            let p = s.value().round();
-            val.set_label(&format!("{p:.0}%"));
-            commit_settings(&shared, SettingsChange::RELAYOUT, |st| {
-                st.cfg.font_scale = p / 100.0;
-            });
-        });
-    }
-    root.append(&sec_tampilan);
 
     // ══════════════════════════════════════════════════════════════
-    // 5. Posisi & Top Bar
+    // TAB 4 — NOTIFIKASI
     // ══════════════════════════════════════════════════════════════
-    let (sec_posisi, body_posisi) = section(
-        "Posisi & Top Bar",
-        "Atur tampil/tidaknya widget di desktop, letaknya di layar, serta format jam yang tampil di panel atas GNOME.",
-    );
-
-    let show_widget = make_switch(cfg.show_widget);
-    body_posisi.append(&field_row("Tampilkan widget di desktop", &show_widget));
+    let notify_before;
+    let notify_before_min;
+    let notify_at;
+    let (tab_notif, root_notif) = make_tab("Notifikasi");
     {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        show_widget.connect_active_notify(move |sw| {
-            let on = sw.is_active();
-            apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
-                st.cfg.show_widget = on;
-            });
-        });
-    }
-    body_posisi.append(&small_label(
-        "Matikan untuk menyembunyikan widget di desktop. Indikator top bar, notifikasi, dan jendela Pengaturan ini tetap berjalan; nyalakan lagi kapan saja untuk menampilkan widget.",
-        "hint",
-    ));
+        let (sec, body) = section(
+            "Notifikasi Salat",
+            "Notifikasi desktop untuk 5 salat wajib (Subuh, Dzuhur, Ashar, Maghrib, Isya). Dideduplikasi persisten per tanggal + nama salat + jenis notifikasi.",
+        );
 
-    let position = gtk::DropDown::from_strings(&WidgetPosition::LABELS);
-    position.set_selected(cfg.position.index());
-    position.set_valign(gtk::Align::Center);
-    body_posisi.append(&field_row("Posisi widget", &position));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        position.connect_selected_notify(move |dd| {
-            let idx = dd.selected();
-            apply(&shared, &syncing, SettingsChange::REPOSITION, |st| {
-                st.cfg.position = WidgetPosition::from_index(idx);
+        notify_before = make_switch(cfg.notify_before_enabled);
+        body.append(&field_row(
+            "Aktifkan pengingat sebelum adzan",
+            &notify_before,
+        ));
+        notify_before_min = make_spin(1.0, 120.0, 1.0, 0, 5);
+        notify_before_min.set_value(cfg.notify_before_minutes as f64);
+        notify_before_min.set_sensitive(cfg.notify_before_enabled);
+        body.append(&field_row(
+            "Menit pengingat sebelum adzan",
+            &notify_before_min,
+        ));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            let spin = notify_before_min.clone();
+            notify_before.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                spin.set_sensitive(on);
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.notify_before_enabled = on;
+                });
             });
-        });
-    }
+        }
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            notify_before_min.connect_value_changed(move |s| {
+                let v = (s.value().round() as i64).clamp(1, 120);
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.notify_before_minutes = v;
+                });
+            });
+        }
 
-    let margin_x = make_spin(0.0, 2000.0, 1.0, 0, 6);
-    margin_x.set_value(cfg.margin_x as f64);
-    body_posisi.append(&field_row("Margin X (px)", &margin_x));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        margin_x.connect_value_changed(move |s| {
-            let v = (s.value().round() as i32).clamp(0, 2000);
-            apply(&shared, &syncing, SettingsChange::REPOSITION, |st| {
-                st.cfg.margin_x = v;
+        notify_at = make_switch(cfg.notify_at_time);
+        body.append(&field_row("Notifikasi tepat waktu salat", &notify_at));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            notify_at.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.notify_at_time = on;
+                });
             });
-        });
-    }
+        }
 
-    let margin_y = make_spin(0.0, 2000.0, 1.0, 0, 6);
-    margin_y.set_value(cfg.margin_y as f64);
-    body_posisi.append(&field_row("Margin Y (px)", &margin_y));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        margin_y.connect_value_changed(move |s| {
-            let v = (s.value().round() as i32).clamp(0, 2000);
-            apply(&shared, &syncing, SettingsChange::REPOSITION, |st| {
-                st.cfg.margin_y = v;
+        let test_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let test_btn = gtk::Button::with_label("Tes Notifikasi");
+        test_btn.add_css_class("accent-button");
+        let test_note = gtk::Label::new(Some(""));
+        test_note.add_css_class("hint");
+        test_note.set_halign(gtk::Align::Start);
+        test_note.set_hexpand(true);
+        test_note.set_wrap(true);
+        test_note.set_xalign(0.0);
+        test_row.append(&test_btn);
+        test_row.append(&test_note);
+        body.append(&test_row);
+        {
+            let note = test_note.clone();
+            test_btn.connect_clicked(move |_| {
+                if crate::notify::send_test() {
+                    note.set_label("Terkirim — cek banner notifikasi di bagian atas layar.");
+                } else {
+                    note.set_label("Gagal mengirim. Pastikan layanan notifikasi desktop aktif.");
+                }
             });
-        });
-    }
-    body_posisi.append(&small_label(
-        "Margin dihitung dari area kerja (di luar top bar/dock). Mengubah posisi/margin mereset posisi hasil geser manual. Widget bisa digeser dengan Mode Geser (klik kanan) atau Alt + drag.",
-        "hint",
-    ));
-
-    let separator = gtk::DropDown::from_strings(&TimeSeparator::LABELS);
-    separator.set_selected(cfg.time_separator.index());
-    separator.set_valign(gtk::Align::Center);
-    body_posisi.append(&field_row("Pemisah jam di top bar", &separator));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        separator.connect_selected_notify(move |dd| {
-            let idx = dd.selected();
-            apply(&shared, &syncing, SettingsChange::NONE, |st| {
-                st.cfg.time_separator = TimeSeparator::from_index(idx);
-            });
-        });
-    }
-    body_posisi.append(&small_label(
-        "Contoh top bar: “Maghrib: 17.40” (titik) atau “Maghrib: 17:40” (titik dua).",
-        "hint",
-    ));
-
-    let show_imsak = make_switch(cfg.show_imsak);
-    body_posisi.append(&field_row("Tampilkan baris Imsak di widget", &show_imsak));
-    {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        show_imsak.connect_active_notify(move |sw| {
-            let on = sw.is_active();
-            apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
-                st.cfg.show_imsak = on;
-            });
-        });
+        }
+        body.append(&small_label(
+            "Jika banner tidak muncul saat tes: pastikan Jangan Ganggu (Do Not Disturb) tidak aktif di menu cepat GNOME, tidak ada aplikasi layar penuh yang menahan banner, dan layar tidak terkunci. Notifikasi dikirim dengan appname “Muslim Widget” (notify-rust, fallback notify-send).",
+            "hint",
+        ));
+        body.append(&small_label(
+            "Saat laptop bangun dari tidur, notifikasi hanya dikirim bila masih dalam jendela toleransi ≤60 detik dari waktu pemicu, sehingga notifikasi yang terlewat tidak ditembakkan bertubi-tubi.",
+            "hint",
+        ));
+        root_notif.append(&sec);
     }
 
-    let show_terbit = make_switch(cfg.show_terbit);
-    body_posisi.append(&field_row("Tampilkan baris Terbit di widget", &show_terbit));
+    // ══════════════════════════════════════════════════════════════
+    // TAB 5 — TAMPILAN
+    // ══════════════════════════════════════════════════════════════
+    let opacity;
+    let opacity_val;
+    let popup_opacity;
+    let popup_opacity_val;
+    let bg_btn;
+    let text_btn;
+    let accent_btn;
+    let radius;
+    let radius_val;
+    let padding;
+    let padding_val;
+    let font_scale;
+    let font_scale_val;
+    let (tab_tampilan, root_tampilan) = make_tab("Tampilan");
     {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        show_terbit.connect_active_notify(move |sw| {
-            let on = sw.is_active();
-            apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
-                st.cfg.show_terbit = on;
+        let (sec, body) = section(
+            "Tampilan & Gaya",
+            "Kustomisasi kartu widget di desktop dan panel dropdown top bar. Perubahan langsung terlihat (live preview).",
+        );
+
+        let opacity_pct = (cfg.opacity * 100.0).round();
+        let (row, sc, vl) = slider_row(
+            "Opasitas background widget",
+            0.0,
+            100.0,
+            1.0,
+            opacity_pct,
+            &format!("{opacity_pct:.0}%"),
+        );
+        opacity = sc;
+        opacity_val = vl;
+        body.append(&row);
+        make_slider_cb(
+            shared,
+            &syncing,
+            &opacity,
+            &opacity_val,
+            SettingsChange::NONE,
+            "%",
+            |st, v| st.cfg.opacity = v / 100.0,
+        );
+        body.append(&small_label(
+            "0% = transparan penuh, 100% = pekat. Hanya berlaku untuk background kartu widget (bukan teks).",
+            "hint",
+        ));
+
+        let popup_pct = (cfg.popup_opacity * 100.0).round();
+        let (row, sc, vl) = slider_row(
+            "Opasitas panel top bar (dropdown)",
+            0.0,
+            100.0,
+            1.0,
+            popup_pct,
+            &format!("{popup_pct:.0}%"),
+        );
+        popup_opacity = sc;
+        popup_opacity_val = vl;
+        body.append(&row);
+        make_slider_cb(
+            shared,
+            &syncing,
+            &popup_opacity,
+            &popup_opacity_val,
+            SettingsChange::NONE,
+            "%",
+            |st, v| st.cfg.popup_opacity = v / 100.0,
+        );
+        body.append(&small_label(
+            "Mengatur seberapa transparan panel yang terbuka saat indikator di top bar diklik. 0% = transparan penuh, 100% = pekat.",
+            "hint",
+        ));
+
+        bg_btn = make_color_button(&cfg.bg_color, "Warna background");
+        body.append(&field_row("Warna background", &bg_btn));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            bg_btn.connect_color_set(move |btn| {
+                let hex = theme::hex_from_gdk(&btn.rgba());
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.bg_color = hex;
+                });
             });
-        });
+        }
+
+        text_btn = make_color_button(&cfg.text_color, "Warna teks utama");
+        body.append(&field_row("Warna teks utama", &text_btn));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            text_btn.connect_color_set(move |btn| {
+                let hex = theme::hex_from_gdk(&btn.rgba());
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.text_color = hex;
+                });
+            });
+        }
+
+        accent_btn = make_color_button(&cfg.accent_color, "Warna aksen / highlight");
+        body.append(&field_row("Warna aksen / highlight", &accent_btn));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            accent_btn.connect_color_set(move |btn| {
+                let hex = theme::hex_from_gdk(&btn.rgba());
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.accent_color = hex;
+                });
+            });
+        }
+
+        let (row, sc, vl) = slider_row(
+            "Border radius",
+            0.0,
+            40.0,
+            1.0,
+            cfg.border_radius,
+            &format!("{:.0}px", cfg.border_radius),
+        );
+        radius = sc;
+        radius_val = vl;
+        body.append(&row);
+        make_slider_cb(
+            shared,
+            &syncing,
+            &radius,
+            &radius_val,
+            SettingsChange::RELAYOUT,
+            "px",
+            |st, v| st.cfg.border_radius = v,
+        );
+
+        let (row, sc, vl) = slider_row(
+            "Padding",
+            4.0,
+            32.0,
+            1.0,
+            cfg.padding,
+            &format!("{:.0}px", cfg.padding),
+        );
+        padding = sc;
+        padding_val = vl;
+        body.append(&row);
+        make_slider_cb(
+            shared,
+            &syncing,
+            &padding,
+            &padding_val,
+            SettingsChange::RELAYOUT,
+            "px",
+            |st, v| st.cfg.padding = v,
+        );
+
+        let font_pct = (cfg.font_scale * 100.0).round();
+        let (row, sc, vl) = slider_row(
+            "Skala font",
+            75.0,
+            150.0,
+            5.0,
+            font_pct,
+            &format!("{font_pct:.0}%"),
+        );
+        font_scale = sc;
+        font_scale_val = vl;
+        body.append(&row);
+        make_slider_cb(
+            shared,
+            &syncing,
+            &font_scale,
+            &font_scale_val,
+            SettingsChange::RELAYOUT,
+            "%",
+            |st, v| st.cfg.font_scale = v / 100.0,
+        );
+        root_tampilan.append(&sec);
     }
 
-    let show_syuruq = make_switch(cfg.show_syuruq);
-    body_posisi.append(&field_row("Tampilkan baris Syuruq di widget", &show_syuruq));
+    // ══════════════════════════════════════════════════════════════
+    // TAB 6 — POSISI WIDGET
+    // ══════════════════════════════════════════════════════════════
+    let show_widget;
+    let position;
+    let margin_x;
+    let margin_y;
+    let (tab_posisi, root_posisi) = make_tab("Posisi Widget");
     {
-        let shared = shared.clone();
-        let syncing = syncing.clone();
-        show_syuruq.connect_active_notify(move |sw| {
-            let on = sw.is_active();
-            apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
-                st.cfg.show_syuruq = on;
-            });
-        });
-    }
-    root.append(&sec_posisi);
+        let (sec, body) = section(
+            "Posisi & Visibilitas Widget",
+            "Atur tampil/tidaknya widget di desktop, sudut default, dan margin. Posisi hasil geser manual (Alt + drag atau Mode Geser) disimpan otomatis ke config.",
+        );
 
-    // Catatan kaki
-    let footer = small_label(
-        "Konfigurasi tersimpan di ~/.config/sholat-widget/config.json · Menutup jendela ini tidak mematikan widget maupun indikator top bar.",
-        "hint",
-    );
-    footer.set_margin_bottom(6);
-    root.append(&footer);
+        show_widget = make_switch(cfg.show_widget);
+        body.append(&field_row("Tampilkan widget di desktop", &show_widget));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            show_widget.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
+                    st.cfg.show_widget = on;
+                });
+            });
+        }
+        body.append(&small_label(
+            "Matikan untuk menyembunyikan widget di desktop. Indikator top bar, notifikasi, dan jendela Pengaturan tetap berjalan.",
+            "hint",
+        ));
+
+        position = gtk::DropDown::from_strings(&WidgetPosition::LABELS);
+        position.set_selected(cfg.position.index());
+        position.set_valign(gtk::Align::Center);
+        body.append(&field_row("Sudut default", &position));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            position.connect_selected_notify(move |dd| {
+                let idx = dd.selected();
+                apply(&shared, &syncing, SettingsChange::REPOSITION, |st| {
+                    st.cfg.position = WidgetPosition::from_index(idx);
+                });
+            });
+        }
+
+        margin_x = make_spin(0.0, 2000.0, 1.0, 0, 6);
+        margin_x.set_value(cfg.margin_x as f64);
+        body.append(&field_row("Margin X (px)", &margin_x));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            margin_x.connect_value_changed(move |s| {
+                let v = (s.value().round() as i32).clamp(0, 2000);
+                apply(&shared, &syncing, SettingsChange::REPOSITION, |st| {
+                    st.cfg.margin_x = v;
+                });
+            });
+        }
+
+        margin_y = make_spin(0.0, 2000.0, 1.0, 0, 6);
+        margin_y.set_value(cfg.margin_y as f64);
+        body.append(&field_row("Margin Y (px)", &margin_y));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            margin_y.connect_value_changed(move |s| {
+                let v = (s.value().round() as i32).clamp(0, 2000);
+                apply(&shared, &syncing, SettingsChange::REPOSITION, |st| {
+                    st.cfg.margin_y = v;
+                });
+            });
+        }
+        body.append(&small_label(
+            "Margin dihitung dari area kerja (di luar top bar/dock). Mengubah sudut/margin mereset posisi hasil geser manual. Widget bisa digeser dengan Alt + drag atau mengaktifkan Mode Geser dari menu klik kanan widget.",
+            "hint",
+        ));
+
+        let reset_pos_btn = gtk::Button::with_label("Reset Posisi");
+        reset_pos_btn.set_halign(gtk::Align::Start);
+        reset_pos_btn.set_margin_top(2);
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            reset_pos_btn.connect_clicked(move |_| {
+                if syncing.get() {
+                    return;
+                }
+                commit_settings(&shared, SettingsChange::REPOSITION, |st| {
+                    st.cfg.widget_x = None;
+                    st.cfg.widget_y = None;
+                });
+            });
+        }
+        body.append(&reset_pos_btn);
+        body.append(&small_label(
+            "Reset Posisi menghapus posisi hasil geser manual dan mengembalikan widget ke sudut default + margin di atas.",
+            "hint",
+        ));
+        root_posisi.append(&sec);
+    }
+
+    notebook.append_page(&tab_umum, Some(&gtk::Label::new(Some("Umum"))));
+    notebook.append_page(&tab_hisab, Some(&gtk::Label::new(Some("Hisab"))));
+    notebook.append_page(&tab_lokasi, Some(&gtk::Label::new(Some("Lokasi"))));
+    notebook.append_page(&tab_notif, Some(&gtk::Label::new(Some("Notifikasi"))));
+    notebook.append_page(&tab_tampilan, Some(&gtk::Label::new(Some("Tampilan"))));
+    notebook.append_page(&tab_posisi, Some(&gtk::Label::new(Some("Posisi Widget"))));
+    notebook.set_current_page(Some(0));
 
     let ui = Rc::new(SettingsUi {
         window,
@@ -921,6 +1144,8 @@ fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<
         notify_at,
         opacity,
         opacity_val,
+        popup_opacity,
+        popup_opacity_val,
         bg_btn,
         text_btn,
         accent_btn,
@@ -935,6 +1160,9 @@ fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<
         margin_y,
         separator,
         show_widget,
+        show_title,
+        show_hijri,
+        hijri_offset,
         show_imsak,
         show_terbit,
         show_syuruq,

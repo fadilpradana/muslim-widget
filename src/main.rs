@@ -1,11 +1,12 @@
-//! Aplikasi Jadwal Sholat — widget desktop X11 + indikator top bar GNOME +
-//! notifikasi adzan + jendela Pengaturan dengan live preview.
+//! Muslim Widget — widget desktop X11 + indikator top bar GNOME + notifikasi
+//! salat + jendela Pengaturan 6 tab dengan live preview.
 //!
 //! Arsitektur single-instance:
-//! - `sholat-widget` (tanpa argumen) → hanya widget di wallpaper.
-//! - `sholat-widget --settings` → jendela Pengaturan (widget ikut dinyalakan
-//!   bila belum berjalan).
-//! - `sholat-widget --test-notification` → kirim satu notifikasi uji coba.
+//! - `muslim-widget` (tanpa argumen) → widget di desktop + layanan latar.
+//! - `muslim-widget --settings` → jendela Pengaturan (widget ikut dinyalakan
+//!   bila belum berjalan, sesuai preferensi "Tampilkan widget di desktop").
+//! - `muslim-widget --refresh-location` → paksa perbarui lokasi di latar.
+//! - `muslim-widget --test-notification` → kirim satu notifikasi uji coba.
 //! Semua invokasi berikutnya diteruskan ke proses utama via `HANDLES_COMMAND_LINE`.
 
 mod config;
@@ -34,7 +35,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use status::{StatusFile, StatusRow};
 
-const APP_ID: &str = "com.sholatwidget.desktop";
+const APP_ID: &str = "com.muslimwidget.desktop";
 const ROW_NAMES: [&str; 8] = [
     "Imsak", "Subuh", "Terbit", "Syuruq", "Dzuhur", "Ashar", "Maghrib", "Isya",
 ];
@@ -51,7 +52,9 @@ pub struct RowWidgets {
 pub struct WidgetUi {
     pub window: gtk::ApplicationWindow,
     pub card: gtk::Box,
+    pub title_label: gtk::Label,
     pub loc_label: gtk::Label,
+    pub hijri_label: gtk::Label,
     pub cd_icon: gtk::Image,
     pub cd_title: gtk::Label,
     pub cd_time: gtk::Label,
@@ -166,17 +169,23 @@ impl AppState {
         let show_terbit = self.cfg.show_terbit;
         let show_syuruq = self.cfg.show_syuruq;
         let show_widget = self.cfg.show_widget;
+        let show_title = self.cfg.show_title;
+        let show_hijri = self.cfg.show_hijri;
+        let hijri_text = hijri::format_id(self.date, self.cfg.hijri_offset_days);
         let move_mode = self.move_mode;
 
         let Some(w) = &self.widget else {
             return;
         };
 
+        w.title_label.set_visible(show_title);
         w.loc_label.set_label(&self.location.label);
         w.loc_label.set_tooltip_text(Some(&format!(
             "{}, elevasi {:.0} m",
             self.location.label, self.location.elevation_m
         )));
+        w.hijri_label.set_label(&hijri_text);
+        w.hijri_label.set_visible(show_hijri);
 
         for (i, row) in w.rows.iter().enumerate() {
             let (name, hours) = rows_data[i];
@@ -301,11 +310,18 @@ impl AppState {
                 wajib: !matches!(*name, "Imsak" | "Terbit" | "Syuruq"),
             })
             .collect();
+        let hijri_date = if self.cfg.show_hijri {
+            hijri::format_id(self.date, self.cfg.hijri_offset_days)
+        } else {
+            String::new()
+        };
         let sf = StatusFile {
             next_name: next_name.to_string(),
             next_time: format_hhmm_sep(self.next.time_hours, sep),
             countdown: hisab::format_countdown(self.next.remaining_secs),
             location: self.location.label.clone(),
+            hijri_date,
+            popup_opacity: self.cfg.popup_opacity,
             all_times,
         };
         let Ok(json) = serde_json::to_string(&sf) else {
@@ -330,7 +346,7 @@ fn local_hours(now: &DateTime<Local>) -> f64 {
 /// Default tampilan widget (sebelum `refresh_ui` pertama).
 fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
     let window = gtk::ApplicationWindow::new(app);
-    window.set_title(Some("Jadwal Sholat"));
+    window.set_title(Some("Muslim Widget"));
     window.set_decorated(false);
     window.set_resizable(false);
     window.set_hide_on_close(true);
@@ -345,7 +361,7 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
     // ── Header: judul saja (tanpa tombol × / ↻) ──────────────────
     let header = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     header.add_css_class("header");
-    let title = gtk::Label::new(Some("JADWAL SHOLAT · KEMENAG"));
+    let title = gtk::Label::new(Some("Jadwal Salat"));
     title.add_css_class("title");
     title.set_halign(gtk::Align::Start);
     title.set_hexpand(true);
@@ -360,6 +376,14 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
     loc_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
     loc_label.set_max_width_chars(34);
     card.append(&loc_label);
+
+    // ── Tanggal Hijriah (opsional) ───────────────────────────────
+    let hijri_label = gtk::Label::new(Some(""));
+    hijri_label.add_css_class("hijri");
+    hijri_label.set_halign(gtk::Align::Start);
+    hijri_label.set_hexpand(true);
+    hijri_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    card.append(&hijri_label);
 
     // ── Kotak countdown ──────────────────────────────────────────
     let cd_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
@@ -463,6 +487,9 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
         act_reset.connect_activate(move |_, _| {
             let mut st = shared.borrow_mut();
             st.pos_override = None;
+            st.cfg.widget_x = None;
+            st.cfg.widget_y = None;
+            let _ = st.cfg.save();
             st.position_widget();
         });
     }
@@ -574,8 +601,11 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
             }
             if let Some(w) = &st.widget {
                 if let Some(xid) = x11::gtk_window_xid(&w.window) {
-                    if let Some(pos) = x11::window_position(xid) {
-                        st.pos_override = Some(pos);
+                    if let Some((x, y)) = x11::window_position(xid) {
+                        st.pos_override = Some((x, y));
+                        st.cfg.widget_x = Some(x);
+                        st.cfg.widget_y = Some(y);
+                        let _ = st.cfg.save();
                     }
                 }
             }
@@ -592,7 +622,9 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
         st.widget = Some(WidgetUi {
             window: window.clone(),
             card,
+            title_label: title,
             loc_label,
+            hijri_label,
             cd_icon,
             cd_title,
             cd_time,
@@ -605,20 +637,23 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
     // Terapkan state X11 setelah window ter-map (beberapa kali untuk
     // memastikan window manager sudah menerima map request).
     let win_ref = window.clone();
-    glib::timeout_add_local_once(Duration::from_millis(80), move || {
-        if let Some(xid) = x11::gtk_window_xid(&win_ref) {
-            let _ = x11::set_widget_states(xid);
-        }
-    });
-    let win_ref = window.clone();
-    glib::timeout_add_local_once(Duration::from_millis(350), move || {
+    glib::timeout_add_local_once(Duration::from_millis(40), move || {
         if let Some(xid) = x11::gtk_window_xid(&win_ref) {
             let _ = x11::set_widget_states(xid);
         }
     });
     let win_ref = window.clone();
     let shared2 = shared.clone();
-    glib::timeout_add_local_once(Duration::from_millis(900), move || {
+    glib::timeout_add_local_once(Duration::from_millis(180), move || {
+        if let Some(xid) = x11::gtk_window_xid(&win_ref) {
+            let _ = x11::set_widget_states(xid);
+        }
+        let mut st = shared2.borrow_mut();
+        st.position_widget();
+    });
+    let win_ref = window.clone();
+    let shared2 = shared.clone();
+    glib::timeout_add_local_once(Duration::from_millis(650), move || {
         if let Some(xid) = x11::gtk_window_xid(&win_ref) {
             let _ = x11::set_widget_states(xid);
         }
@@ -626,12 +661,16 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
         st.position_widget();
     });
 
-    window.connect_map(|win| {
+    let shared_map = shared.clone();
+    window.connect_map(move |win| {
         let win = win.clone();
+        let shared = shared_map.clone();
         glib::timeout_add_local_once(Duration::from_millis(60), move || {
             if let Some(xid) = x11::gtk_window_xid(&win) {
                 let _ = x11::set_widget_states(xid);
             }
+            let mut st = shared.borrow_mut();
+            st.position_widget();
         });
     });
 }
@@ -639,13 +678,6 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
 /// Kirim notifikasi uji lalu keluar (dipakai saat hanya `--test-notification`
 /// dan widget belum berjalan).
 fn quit_app(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
-    // Bila dijalankan oleh systemd user service, hentikan service agar
-    // Restart=always tidak menghidupkan ulang widget setelah "Keluar".
-    if std::env::var("SHOLAT_WIDGET_SYSTEMD").ok().as_deref() == Some("1") {
-        let _ = std::process::Command::new("systemctl")
-            .args(["--user", "stop", "--no-block", "sholat-widget.service"])
-            .spawn();
-    }
     {
         let st = shared.borrow();
         if let Some(w) = &st.widget {
@@ -686,11 +718,13 @@ pub fn commit_settings(
     {
         let mut st = shared.borrow_mut();
         f(&mut st);
-        st.cfg.sanitize();
-        let _ = st.cfg.save();
         if change.reset_override {
             st.pos_override = None;
+            st.cfg.widget_x = None;
+            st.cfg.widget_y = None;
         }
+        st.cfg.sanitize();
+        let _ = st.cfg.save();
         st.recompute();
         st.refresh_ui();
         st.last_status = None;
@@ -839,6 +873,10 @@ fn ensure_state(
         &opts,
     );
     let next = times.next_prayer(local_hours(&now));
+    let saved_pos = match (cfg.widget_x, cfg.widget_y) {
+        (Some(x), Some(y)) => Some((x, y)),
+        _ => None,
+    };
 
     let state = AppState {
         cfg,
@@ -848,7 +886,7 @@ fn ensure_state(
         date: now.date_naive(),
         next,
         move_mode: false,
-        pos_override: None,
+        pos_override: saved_pos,
         widget: None,
         settings_ui: None,
         loc_tx,
@@ -898,6 +936,9 @@ fn dispatch(
     let want_test = args
         .iter()
         .any(|a| a == "--test-notification" || a == "--test-notify");
+    let want_refresh = args
+        .iter()
+        .any(|a| a == "--refresh-location" || a == "--refresh");
 
     if want_test && cell.borrow().is_none() {
         // Hanya minta notifikasi uji dan widget belum berjalan: kirim lalu keluar.
@@ -915,9 +956,19 @@ fn dispatch(
         notify::send_test();
     }
 
+    if want_refresh {
+        {
+            let st = shared.borrow();
+            if let Some(w) = &st.widget {
+                w.loc_label.set_label("Memperbarui lokasi…");
+            }
+        }
+        spawn_location_fetch(&shared, true);
+    }
+
     if want_settings {
         settings::open_settings(app, &shared);
-    } else if !want_test {
+    } else if !want_test && !want_refresh {
         // Invokasi tanpa argumen: pastikan widget terlihat, kecuali pengguna
         // mematikan opsi "Tampilkan widget di desktop".
         let st = shared.borrow();
@@ -933,6 +984,8 @@ fn dispatch(
 }
 
 fn main() -> glib::ExitCode {
+    glib::set_application_name("Muslim Widget");
+    glib::set_prgname(Some("muslim-widget"));
     let app = gtk::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)

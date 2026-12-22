@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <radialGradient id="sun" cx="0.38" cy="0.34" r="0.78">
+      <stop offset="0" stop-color="#FFFFE0"/>
+      <stop offset="0.45" stop-color="#FFE066"/>
+      <stop offset="0.8" stop-color="#FFB300"/>
+      <stop offset="1" stop-color="#FF8F00"/>
+    </radialGradient>
+  </defs>
+  <!-- Dzuhur: matahari siang terang penuh -->
+  <circle cx="12" cy="12" r="4.4" fill="url(#sun)"/>
+  <g stroke="#FFC233" stroke-width="1.9" stroke-linecap="round">
+    <path d="M12 5.8V3.0"/>
+    <path d="M12 18.2v2.8"/>
+    <path d="M5.8 12H3.0"/>
+    <path d="M18.2 12h2.8"/>
+    <path d="M7.7 7.7L5.6 5.6"/>
+    <path d="M16.3 7.7l2.1-2.1"/>
+    <path d="M7.7 16.3l-2.1 2.1"/>
+    <path d="M16.3 16.3l2.1 2.1"/>
+  </g>
+</svg>

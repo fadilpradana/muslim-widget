@@ -97,7 +97,7 @@ struct IpApiResponse {
     lon: Option<f64>,
 }
 
-/// Isi file cache `~/.cache/sholat_widget_loc.json`.
+/// Isi file cache `~/.cache/muslim_widget_loc.json`.
 #[derive(Debug, Serialize, Deserialize)]
 struct CacheEntry {
     fetched_at: u64,
@@ -111,12 +111,12 @@ fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// `~/.cache/sholat_widget_loc.json`
+/// `~/.cache/muslim_widget_loc.json`
 fn cache_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home)
         .join(".cache")
-        .join("sholat_widget_loc.json")
+        .join("muslim_widget_loc.json")
 }
 
 fn read_cache() -> Option<CacheEntry> {
@@ -288,6 +288,6 @@ mod tests {
     #[test]
     fn cache_path_is_in_home_cache() {
         let p = cache_path();
-        assert!(p.ends_with(".cache/sholat_widget_loc.json"), "path = {}", p.display());
+        assert!(p.ends_with(".cache/muslim_widget_loc.json"), "path = {}", p.display());
     }
 }

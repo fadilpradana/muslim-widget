@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="sun" x1="12" y1="10" x2="12" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFBD0"/>
+      <stop offset="0.45" stop-color="#FFD93D"/>
+      <stop offset="1" stop-color="#FF8A00"/>
+    </linearGradient>
+    <linearGradient id="horizon" x1="2" y1="0" x2="22" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#34D399"/>
+      <stop offset="0.5" stop-color="#22D3EE"/>
+      <stop offset="1" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <!-- Terbit: matahari terbit ceria di ufuk pagi -->
+  <path d="M2.5 19.5h19" stroke="url(#horizon)" stroke-width="2" stroke-linecap="round"/>
+  <path d="M7.4 19.5a4.6 4.6 0 0 1 9.2 0z" fill="url(#sun)"/>
+  <path d="M12 12.9V10.0" stroke="#FFD93D" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M15.2 14.0l2.0-2.4" stroke="#FFC233" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M8.8 14.0l-2.0-2.4" stroke="#FFA62B" stroke-width="1.8" stroke-linecap="round"/>
+</svg>

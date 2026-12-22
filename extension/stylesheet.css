@@ -1,0 +1,63 @@
+.mw-panel-box {
+    spacing: 5px;
+}
+
+.mw-panel-icon {
+    icon-size: 16px;
+}
+
+.mw-panel-label {
+    font-weight: 600;
+}
+
+.mw-header-item {
+    padding-top: 6px;
+    padding-bottom: 6px;
+}
+
+.mw-header-box {
+    spacing: 2px;
+}
+
+.mw-popup-hijri {
+    font-size: 11px;
+    font-weight: 700;
+    color: #fbbf24;
+}
+
+.mw-popup-location {
+    font-size: 11px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.92);
+}
+
+.mw-popup-countdown {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.68);
+}
+
+.mw-schedule-row {
+    spacing: 9px;
+}
+
+.mw-row-icon {
+    icon-size: 16px;
+}
+
+.mw-row-name {
+    font-size: 13px;
+}
+
+.mw-row-time {
+    font-size: 13px;
+    font-feature-settings: "tnum";
+}
+
+.mw-row-muted {
+    color: rgba(255, 255, 255, 0.68);
+}
+
+.mw-row-next {
+    font-weight: 700;
+    color: #38bdf8;
+}

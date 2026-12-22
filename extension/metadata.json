@@ -1,0 +1,9 @@
+{
+  "uuid": "muslim-widget@local",
+  "name": "Muslim Widget",
+  "description": "Indikator jadwal salat di top bar GNOME Shell: sholat wajib berikutnya, tanggal Hijriah, lokasi, jadwal lengkap dengan ikon, serta tombol Pengaturan dan Perbarui Lokasi.",
+  "shell-version": ["46"],
+  "session-modes": ["user", "unlock-dialog", "zorin"],
+  "version": 2,
+  "url": "https://localhost/muslim-widget"
+}

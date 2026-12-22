@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="sun" x1="12" y1="10" x2="12" y2="19" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFE066"/>
+      <stop offset="0.45" stop-color="#FF8A3D"/>
+      <stop offset="1" stop-color="#F43F5E"/>
+    </linearGradient>
+    <linearGradient id="horizon" x1="2" y1="0" x2="22" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F472B6"/>
+      <stop offset="0.5" stop-color="#FB923C"/>
+      <stop offset="1" stop-color="#A78BFA"/>
+    </linearGradient>
+  </defs>
+  <!-- Maghrib: matahari tenggelam senja -->
+  <path d="M2.5 17.6h19" stroke="url(#horizon)" stroke-width="2.1" stroke-linecap="round"/>
+  <path d="M7.3 17.6a4.7 4.7 0 0 1 9.4 0z" fill="url(#sun)"/>
+  <path d="M12 10.9V8.4" stroke="#FFC247" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M7.3 13.0l-1.8-1.8" stroke="#FB923C" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M16.7 13.0l1.8-1.8" stroke="#F472B6" stroke-width="1.8" stroke-linecap="round"/>
+</svg>

@@ -1,8 +1,8 @@
 [package]
-name = "sholat-widget"
+name = "muslim-widget"
 version = "0.1.0"
 edition = "2021"
-description = "Widget desktop GTK4 jadwal sholat Kemenag RI (offline hisab)"
+description = "Muslim Widget — widget desktop GTK4 jadwal salat (hisab offline Kemenag RI) + indikator top bar GNOME"
 
 [dependencies]
 gtk4 = { version = "0.9", features = ["v4_14"] }

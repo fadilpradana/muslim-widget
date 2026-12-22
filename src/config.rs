@@ -1,4 +1,4 @@
-//! Konfigurasi pengguna: disimpan di `~/.config/sholat-widget/config.json`.
+//! Konfigurasi pengguna: disimpan di `~/.config/muslim-widget/config.json`.
 //!
 //! Semua field memakai `#[serde(default)]` agar file config lama / tidak lengkap
 //! tetap bisa dibaca dan field baru otomatis memakai nilai default Kemenag RI.
@@ -243,8 +243,16 @@ pub struct Config {
     pub notify_at_time: bool,
 
     // ── Tampilan & gaya ─────────────────────────────────────────
+    /// Tampilkan judul "Jadwal Salat" di widget.
+    pub show_title: bool,
+    /// Tampilkan tanggal Hijriah (widget + dropdown top bar).
+    pub show_hijri: bool,
+    /// Koreksi hari Hijriah (-2..=+2).
+    pub hijri_offset_days: i32,
     /// Opasitas background card (0.0 = transparan, 1.0 = solid).
     pub opacity: f64,
+    /// Opasitas panel dropdown top bar GNOME (0.0 = transparan, 1.0 = solid).
+    pub popup_opacity: f64,
     pub bg_color: String,
     pub text_color: String,
     pub accent_color: String,
@@ -259,6 +267,9 @@ pub struct Config {
     pub time_separator: TimeSeparator,
     /// Tampilkan widget di desktop (matikan = hanya top bar + notifikasi).
     pub show_widget: bool,
+    /// Posisi hasil geser manual yang disimpan (None = preset + margin).
+    pub widget_x: Option<i32>,
+    pub widget_y: Option<i32>,
     pub show_imsak: bool,
     pub show_terbit: bool,
     pub show_syuruq: bool,
@@ -278,7 +289,11 @@ impl Default for Config {
             notify_before_minutes: 10,
             notify_at_time: true,
 
+            show_title: true,
+            show_hijri: true,
+            hijri_offset_days: 0,
             opacity: 0.84,
+            popup_opacity: 0.92,
             bg_color: "#0f172a".to_string(),
             text_color: "#e2e8f0".to_string(),
             accent_color: "#38bdf8".to_string(),
@@ -291,6 +306,8 @@ impl Default for Config {
             margin_y: 24,
             time_separator: TimeSeparator::Dot,
             show_widget: true,
+            widget_x: None,
+            widget_y: None,
             show_imsak: true,
             show_terbit: true,
             show_syuruq: true,
@@ -330,7 +347,7 @@ impl Config {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
         PathBuf::from(home)
             .join(".config")
-            .join("sholat-widget")
+            .join("muslim-widget")
             .join("config.json")
     }
 
@@ -396,6 +413,11 @@ impl Config {
             self.opacity = 0.84;
         }
         self.opacity = self.opacity.clamp(0.0, 1.0);
+        if !self.popup_opacity.is_finite() {
+            self.popup_opacity = 0.92;
+        }
+        self.popup_opacity = self.popup_opacity.clamp(0.0, 1.0);
+        self.hijri_offset_days = self.hijri_offset_days.clamp(-2, 2);
         self.bg_color = normalize_hex(&self.bg_color).unwrap_or_else(|| "#0f172a".to_string());
         self.text_color =
             normalize_hex(&self.text_color).unwrap_or_else(|| "#e2e8f0".to_string());
@@ -416,6 +438,16 @@ impl Config {
 
         self.margin_x = self.margin_x.clamp(0, 2000);
         self.margin_y = self.margin_y.clamp(0, 2000);
+        match (self.widget_x, self.widget_y) {
+            (Some(x), Some(y)) => {
+                self.widget_x = Some(x.clamp(-20_000, 20_000));
+                self.widget_y = Some(y.clamp(-20_000, 20_000));
+            }
+            _ => {
+                self.widget_x = None;
+                self.widget_y = None;
+            }
+        }
     }
 
     /// Reset bagian metode & koreksi (termasuk lokasi) ke default Kemenag RI.
@@ -459,6 +491,10 @@ mod tests {
         assert_eq!(c.border_radius, 16.0);
         assert!(c.show_imsak && c.show_terbit && c.show_syuruq);
         assert!(c.show_widget);
+        assert!(c.show_title && c.show_hijri);
+        assert_eq!(c.hijri_offset_days, 0);
+        assert_eq!(c.popup_opacity, 0.92);
+        assert!(c.widget_x.is_none() && c.widget_y.is_none());
     }
 
     #[test]
@@ -469,6 +505,8 @@ mod tests {
         assert_eq!(c.offsets.dzuhur, 0);
         assert_eq!(c.accent_color, "#38bdf8");
         assert_eq!(c.ashar_method, AsharMethod::Syafii);
+        assert!(c.show_title && c.show_hijri);
+        assert_eq!(c.popup_opacity, 0.92);
     }
 
     #[test]
@@ -491,6 +529,15 @@ mod tests {
         assert_eq!(c.notify_before_minutes, 1);
         assert_eq!(c.bg_color, "#0f172a");
         assert_eq!(c.manual_location.lat, 90.0);
+        c.popup_opacity = 9.0;
+        c.hijri_offset_days = 99;
+        c.widget_x = Some(50_000);
+        c.widget_y = Some(-50_000);
+        c.sanitize();
+        assert_eq!(c.popup_opacity, 1.0);
+        assert_eq!(c.hijri_offset_days, 2);
+        assert_eq!(c.widget_x, Some(20_000));
+        assert_eq!(c.widget_y, Some(-20_000));
     }
 
     #[test]
