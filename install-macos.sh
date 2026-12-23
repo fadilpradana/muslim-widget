@@ -70,15 +70,45 @@ if [ "$UNINSTALL" -eq 1 ]; then
 fi
 
 build_from_source() {
+  local need_brew=() env_prefix="" arch
+  arch="$(uname -m)"
   command -v brew >/dev/null 2>&1 || die "Homebrew belum terpasang. Pasang dari https://brew.sh lalu jalankan ulang, atau unduh rilis prebuilt."
-  local need_brew=()
-  brew list gtk4 >/dev/null 2>&1 || need_brew+=(gtk4)
-  brew list librsvg >/dev/null 2>&1 || need_brew+=(librsvg)
-  brew list dylibbundler >/dev/null 2>&1 || need_brew+=(dylibbundler)
-  brew list pkg-config >/dev/null 2>&1 || brew list pkgconf >/dev/null 2>&1 || need_brew+=(pkg-config)
-  if [ "${#need_brew[@]}" -gt 0 ]; then
-    say "Memasang dependensi Homebrew: ${need_brew[*]} ..."
-    brew install "${need_brew[@]}"
+
+  if [ "$arch" = "x86_64" ]; then
+    # Homebrew tidak lagi menyediakan bottle x86_64 macOS untuk GTK4 (build
+    # dari source sangat lama), jadi dependensi diambil dari conda-forge.
+    brew list dylibbundler >/dev/null 2>&1 || need_brew+=(dylibbundler)
+    if [ "${#need_brew[@]}" -gt 0 ]; then
+      say "Memasang dependensi Homebrew: ${need_brew[*]} ..."
+      brew install "${need_brew[@]}"
+    fi
+    env_prefix="$TMP/conda-env"
+    say "Menyiapkan GTK4 + librsvg + ikon Adwaita via conda-forge (micromamba)..."
+    mkdir -p "$TMP/micromamba"
+    curl -Ls https://micro.mamba.pm/api/micromamba/osx-64/latest \
+      | tar -xvj -C "$TMP/micromamba" bin/micromamba
+    MAMBA_ROOT_PREFIX="$TMP/micromamba-root" "$TMP/micromamba/bin/micromamba" create -y \
+      -p "$env_prefix" -c conda-forge \
+      gtk4 librsvg adwaita-icon-theme pkg-config
+    export CONDA_PREFIX="$env_prefix"
+    export PKG_CONFIG_PATH="$env_prefix/lib/pkgconfig"
+    export LIBRARY_PATH="$env_prefix/lib"
+    export CPATH="$env_prefix/include"
+    export DYLD_FALLBACK_LIBRARY_PATH="$env_prefix/lib"
+    export RUSTFLAGS="-L native=$env_prefix/lib -C link-arg=-Wl,-rpath,$env_prefix/lib"
+    export GLIB_PREFIX="$env_prefix" GTK4_PREFIX="$env_prefix" GDK_PIXBUF_PREFIX="$env_prefix"
+    export LIBRSVG_PREFIX="$env_prefix" FONTCONFIG_PREFIX="$env_prefix" ADWAITA_PREFIX="$env_prefix"
+    export PATH="$env_prefix/bin:$PATH"
+  else
+    brew list gtk4 >/dev/null 2>&1 || need_brew+=(gtk4)
+    brew list librsvg >/dev/null 2>&1 || need_brew+=(librsvg)
+    brew list adwaita-icon-theme >/dev/null 2>&1 || need_brew+=(adwaita-icon-theme)
+    brew list dylibbundler >/dev/null 2>&1 || need_brew+=(dylibbundler)
+    brew list pkg-config >/dev/null 2>&1 || brew list pkgconf >/dev/null 2>&1 || need_brew+=(pkg-config)
+    if [ "${#need_brew[@]}" -gt 0 ]; then
+      say "Memasang dependensi Homebrew: ${need_brew[*]} ..."
+      brew install "${need_brew[@]}"
+    fi
   fi
   if ! command -v cargo >/dev/null 2>&1; then
     [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
