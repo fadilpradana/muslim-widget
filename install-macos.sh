@@ -95,7 +95,7 @@ build_from_source() {
     export LIBRARY_PATH="$env_prefix/lib"
     export CPATH="$env_prefix/include"
     export DYLD_FALLBACK_LIBRARY_PATH="$env_prefix/lib"
-    export RUSTFLAGS="-L native=$env_prefix/lib -C link-arg=-Wl,-rpath,$env_prefix/lib"
+    export RUSTFLAGS="-L native=$env_prefix/lib -C link-arg=-Wl,-rpath,$env_prefix/lib -C link-arg=-Wl,-headerpad_max_install_names"
     export GLIB_PREFIX="$env_prefix" GTK4_PREFIX="$env_prefix" GDK_PIXBUF_PREFIX="$env_prefix"
     export LIBRSVG_PREFIX="$env_prefix" FONTCONFIG_PREFIX="$env_prefix" ADWAITA_PREFIX="$env_prefix"
     export PATH="$env_prefix/bin:$PATH"
@@ -109,6 +109,7 @@ build_from_source() {
       say "Memasang dependensi Homebrew: ${need_brew[*]} ..."
       brew install "${need_brew[@]}"
     fi
+    export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-headerpad_max_install_names"
   fi
   if ! command -v cargo >/dev/null 2>&1; then
     [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"

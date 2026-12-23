@@ -137,7 +137,7 @@ curl -fsSL https://raw.githubusercontent.com/fadilpradana/muslim-widget/main/ins
 
 Installer akan:
 1. Mengunduh `Muslim Widget.app` siap pakai (`muslim-widget-macos-arm64.tar.gz` untuk Apple Silicon atau `muslim-widget-macos-x86_64.tar.gz` untuk Intel) yang sudah membundel GTK4, loader SVG, schema, ikon, dan fontconfig.
-2. Jika rilis prebuilt belum tersedia atau arsitektur tidak cocok, installer memasang dependensi lewat Homebrew (`gtk4`, `librsvg`, `dylibbundler`, `pkg-config`), memasang Rust via rustup bila perlu, lalu membangun `.app` dari source.
+2. Jika rilis prebuilt belum tersedia atau arsitektur tidak cocok, installer memasang dependensi lewat Homebrew (`gtk4`, `librsvg`, `adwaita-icon-theme`, `dylibbundler`, `pkg-config`) untuk Apple Silicon, atau lewat conda-forge/micromamba (`gtk4`, `librsvg`, `adwaita-icon-theme`, `pkg-config`, `zlib`, `expat`, `libxml2-devel`, `gettext`) + `dylibbundler` Homebrew untuk Intel, memasang Rust via rustup bila perlu, lalu membangun `.app` dari source.
 3. Memasang aplikasi ke `~/Applications/Muslim Widget.app` dan LaunchAgent autostart `~/Library/LaunchAgents/com.muslimwidget.desktop.plist`.
 
 Opsi:
@@ -157,7 +157,7 @@ Opsi:
 
 - **Linux**: GTK4 >= 4.14 (`libgtk-4-dev`), `libx11-dev`, `libdbus-1-dev`, `pkg-config`, compiler C, `librsvg2-bin` (opsional, untuk ikon `.ico`/`.icns`), `libnotify-bin`.
 - **Windows**: MSYS2 **UCRT64** dengan `mingw-w64-ucrt-x86_64-gtk4`, `mingw-w64-ucrt-x86_64-librsvg`, `mingw-w64-ucrt-x86_64-rust`, `mingw-w64-ucrt-x86_64-pkgconf`, `mingw-w64-ucrt-x86_64-gcc`, `zip`, `python`.
-- **macOS**: Homebrew `gtk4`, `librsvg`, `dylibbundler`, `pkg-config`, Rust stable.
+- **macOS**: Homebrew `gtk4`, `librsvg`, `adwaita-icon-theme`, `dylibbundler`, `pkg-config` (Apple Silicon), atau conda-forge/micromamba untuk paket GTK4 + `dylibbundler` Homebrew (Intel), Rust stable.
 - **Rust stable** & Cargo (semua platform).
 - Internet **opsional** — hanya untuk deteksi lokasi IP (ip-api.com) dan sinkronisasi hari libur/Google Calendar.
 

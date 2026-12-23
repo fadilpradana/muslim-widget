@@ -133,9 +133,13 @@ jobs:
               echo "LIBRARY_PATH=$ENV_PREFIX/lib"
               echo "CPATH=$ENV_PREFIX/include"
               echo "DYLD_FALLBACK_LIBRARY_PATH=$ENV_PREFIX/lib"
-              echo "RUSTFLAGS=-L native=$ENV_PREFIX/lib -C link-arg=-Wl,-rpath,$ENV_PREFIX/lib"
+              echo "RUSTFLAGS=-L native=$ENV_PREFIX/lib -C link-arg=-Wl,-rpath,$ENV_PREFIX/lib -C link-arg=-Wl,-headerpad_max_install_names"
             } >> "$GITHUB_ENV"
             "$ENV_PREFIX/bin/pkg-config" --modversion gtk4
+          fi
+          # dylibbundler menulis ulang load command; beri ruang header cukup.
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            echo "RUSTFLAGS=-C link-arg=-Wl,-headerpad_max_install_names" >> "$GITHUB_ENV"
           fi
 
       - uses: dtolnay/rust-toolchain@stable
