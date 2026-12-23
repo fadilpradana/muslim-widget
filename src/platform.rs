@@ -70,7 +70,7 @@ mod imp {
 #[cfg(target_os = "windows")]
 mod imp {
     use super::gtk;
-    use gdk4_win32::Win32Surface;
+    use gtk::glib::translate::ToGlibPtr;
     use gtk::prelude::*;
     use std::ffi::c_void;
     use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
@@ -90,12 +90,21 @@ mod imp {
         pub h: i32,
     }
 
+    // Panggil langsung fungsi C dari GDK Win32. Binding crate `gdk4-win32`
+    // menarik simbol lain (`gdk_win32_display_get_win32hcursor`) yang tidak
+    // diekspor GTK4 MSYS2 UCRT64, sehingga menyebabkan gagal link.
+    extern "C" {
+        fn gdk_win32_surface_get_handle(surface: *mut gtk::gdk::ffi::GdkSurface) -> *mut c_void;
+    }
+
     fn hwnd<W: IsA<gtk::Window>>(window: &W) -> Option<HWND> {
         let surface = window.upcast_ref::<gtk::Window>().surface()?;
-        let win32 = surface.downcast::<Win32Surface>().ok()?;
-        // `gdk4_win32::HWND` (windows 0.56) dan `windows_sys::HWND` (pointer)
-        // keduanya membungkus nilai handle yang sama.
-        Some(win32.handle().0 as HWND)
+        let handle = unsafe { gdk_win32_surface_get_handle(surface.to_glib_none().0) };
+        if handle.is_null() {
+            None
+        } else {
+            Some(handle as HWND)
+        }
     }
 
     fn make_tool_window(h: HWND) -> bool {
