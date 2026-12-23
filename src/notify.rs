@@ -17,17 +17,16 @@ use notify_rust::{Notification, Timeout};
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
+#[cfg(all(unix, not(target_os = "macos")))]
 use std::process::Command;
+use crate::paths;
 
 const APP_NAME: &str = "Muslim Widget";
 const APP_ICON: &str = "preferences-system-time";
 
 /// Path penyimpanan deduplikasi notifikasi.
 pub fn store_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home)
-        .join(".cache")
-        .join("muslim_widget_notif.json")
+    paths::cache_file("muslim_widget_notif.json")
 }
 
 /// Kumpulan kunci notifikasi yang sudah pernah dikirim.
@@ -128,21 +127,30 @@ pub fn send(summary: &str, body: &str) -> bool {
     if result.is_ok() {
         return true;
     }
-    match Command::new("notify-send")
-        .args([
-            "-a",
-            APP_NAME,
-            "-i",
-            APP_ICON,
-            "-t",
-            "10000",
-            summary,
-            body,
-        ])
-        .status()
+    // Fallback `notify-send` hanya tersedia di Linux/BSD (freedesktop).
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
-        Ok(s) => s.success(),
-        Err(_) => false,
+        return match Command::new("notify-send")
+            .args([
+                "-a",
+                APP_NAME,
+                "-i",
+                APP_ICON,
+                "-t",
+                "10000",
+                summary,
+                body,
+            ])
+            .status()
+        {
+            Ok(s) => s.success(),
+            Err(_) => false,
+        };
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        let _ = result;
+        false
     }
 }
 
@@ -306,6 +314,11 @@ mod tests {
 
     #[test]
     fn store_path_in_home_cache() {
+        assert_eq!(
+            store_path().file_name().and_then(|s| s.to_str()),
+            Some("muslim_widget_notif.json")
+        );
+        #[cfg(target_os = "linux")]
         assert!(store_path().ends_with(".cache/muslim_widget_notif.json"));
     }
 

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use crate::paths;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Lama cache berlaku (detik).
@@ -113,10 +114,7 @@ fn now_unix_secs() -> u64 {
 
 /// `~/.cache/muslim_widget_loc.json`
 fn cache_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home)
-        .join(".cache")
-        .join("muslim_widget_loc.json")
+    paths::cache_file("muslim_widget_loc.json")
 }
 
 fn read_cache() -> Option<CacheEntry> {
@@ -288,6 +286,8 @@ mod tests {
     #[test]
     fn cache_path_is_in_home_cache() {
         let p = cache_path();
+        assert_eq!(p.file_name().and_then(|s| s.to_str()), Some("muslim_widget_loc.json"), "path = {}", p.display());
+        #[cfg(target_os = "linux")]
         assert!(p.ends_with(".cache/muslim_widget_loc.json"), "path = {}", p.display());
     }
 }

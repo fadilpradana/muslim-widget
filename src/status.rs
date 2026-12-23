@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use crate::paths;
 
 /// Satu baris jadwal pada file status.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -36,10 +37,7 @@ pub struct StatusFile {
 
 /// `~/.cache/muslim_widget_status.json`
 pub fn path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home)
-        .join(".cache")
-        .join("muslim_widget_status.json")
+    paths::cache_file("muslim_widget_status.json")
 }
 
 /// Tulis status secara atomik (tmp + rename). Mengembalikan `true` bila isi
@@ -71,6 +69,8 @@ mod tests {
 
     #[test]
     fn status_path_in_home_cache() {
+        assert_eq!(path().file_name().and_then(|s| s.to_str()), Some("muslim_widget_status.json"));
+        #[cfg(target_os = "linux")]
         assert!(path().ends_with(".cache/muslim_widget_status.json"));
     }
 

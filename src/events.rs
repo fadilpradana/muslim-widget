@@ -14,6 +14,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
+use crate::paths;
 use std::time::{Duration as StdDuration, SystemTime, UNIX_EPOCH};
 
 /// Kalender publik Google: Hari libur di Indonesia.
@@ -67,10 +68,7 @@ pub fn now_unix() -> i64 {
 
 /// `~/.cache/muslim_widget_events.json`
 pub fn cache_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home)
-        .join(".cache")
-        .join("muslim_widget_events.json")
+    paths::cache_file("muslim_widget_events.json")
 }
 
 /// Muat cache event; mengembalikan `(events, fetched_at)`.
@@ -500,6 +498,11 @@ mod tests {
 
     #[test]
     fn cache_path_in_home_cache() {
+        assert_eq!(
+            cache_path().file_name().and_then(|s| s.to_str()),
+            Some("muslim_widget_events.json")
+        );
+        #[cfg(target_os = "linux")]
         assert!(cache_path().ends_with(".cache/muslim_widget_events.json"));
     }
 

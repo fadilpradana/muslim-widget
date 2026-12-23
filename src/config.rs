@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use crate::paths;
 
 /// Mazhab/koreksi Ashar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -382,11 +383,7 @@ pub fn normalize_hex(input: &str) -> Option<String> {
 
 impl Config {
     pub fn path() -> PathBuf {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-        PathBuf::from(home)
-            .join(".config")
-            .join("muslim-widget")
-            .join("config.json")
+        paths::config_file()
     }
 
     /// Muat config dari disk; jika belum ada / rusak, kembalikan default.

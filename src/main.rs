@@ -1,5 +1,5 @@
-//! Muslim Widget — widget desktop X11 + indikator top bar GNOME + notifikasi
-//! salat + jendela Pengaturan 6 tab dengan live preview.
+//! Muslim Widget — widget desktop Linux (X11) / Windows / macOS + indikator
+//! top bar GNOME (Linux) + notifikasi salat + jendela Pengaturan 7 tab.
 //!
 //! Arsitektur single-instance:
 //! - `muslim-widget` (tanpa argumen) → widget di desktop + layanan latar.
@@ -16,9 +16,12 @@ mod hisab;
 mod icons;
 mod location;
 mod notify;
+mod paths;
+mod platform;
 mod settings;
 mod status;
 mod theme;
+#[cfg(target_os = "linux")]
 mod x11;
 
 use chrono::{DateTime, Datelike, Local, Timelike};
@@ -111,7 +114,7 @@ pub struct AppState {
     pub css_provider: gtk::CssProvider,
     // Status drag
     pub drag_origin: Option<(i32, i32)>,
-    pub drag_pointer_start: Option<(i16, i16)>,
+    pub drag_pointer_start: Option<(i32, i32)>,
     pub drag_active: bool,
     pub drag_moved: bool,
     pub tick_count: u32,
@@ -273,9 +276,7 @@ impl AppState {
                 w.window.present();
                 let win = w.window.clone();
                 glib::timeout_add_local_once(Duration::from_millis(120), move || {
-                    if let Some(xid) = x11::gtk_window_xid(&win) {
-                        let _ = x11::set_widget_states(xid);
-                    }
+                    platform::set_widget_states(&win);
                 });
             }
         } else if w.window.is_visible() {
@@ -292,11 +293,8 @@ impl AppState {
         if !w.window.is_visible() {
             return;
         }
-        let Some(xid) = x11::gtk_window_xid(&w.window) else {
-            return;
-        };
-        let (ww, wh) = x11::window_size(xid).unwrap_or((320, 440));
-        let wa = x11::workarea().unwrap_or(x11::WorkArea {
+        let (ww, wh) = platform::window_size(&w.window).unwrap_or((320, 440));
+        let wa = platform::workarea().unwrap_or(platform::WorkArea {
             x: 0,
             y: 0,
             w: 1920,
@@ -315,7 +313,7 @@ impl AppState {
                 self.cfg.margin_y.max(0),
             )
         };
-        let _ = x11::move_window(xid, x, y);
+        let _ = platform::move_window(&w.window, x, y);
     }
 
     /// Susun & tulis file status untuk ekstensi top bar (hanya bila berubah).
@@ -370,7 +368,7 @@ impl AppState {
 /// Hitung koordinat pojok kiri atas widget di dalam workarea untuk posisi preset.
 pub fn compute_widget_position(
     pos: WidgetPosition,
-    wa: x11::WorkArea,
+    wa: platform::WorkArea,
     ww: i32,
     wh: i32,
     mx: i32,
@@ -787,7 +785,7 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
         let shared = shared.clone();
         drag.connect_drag_begin(move |_g, _x, _y| {
             let mut st = shared.borrow_mut();
-            let alt = x11::alt_pressed();
+            let alt = platform::alt_pressed();
             let allowed = st.move_mode || alt;
             if !allowed {
                 st.drag_active = false;
@@ -797,12 +795,11 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
                 st.drag_active = false;
                 return;
             };
-            let Some(xid) = x11::gtk_window_xid(&w.window) else {
+            let Some(pos) = platform::window_position(&w.window) else {
                 st.drag_active = false;
                 return;
             };
-            let pos = x11::window_position(xid).unwrap_or((0, 0));
-            let ptr = x11::pointer().map(|(x, y, _)| (x, y));
+            let ptr = platform::pointer().map(|(x, y, _)| (x, y));
             st.drag_origin = Some(pos);
             st.drag_pointer_start = ptr;
             st.drag_active = true;
@@ -814,7 +811,7 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
         drag.connect_drag_update(move |_g, _ox, _oy| {
             // Posisi pointer root lebih andal daripada offset lokal saat
             // jendela sendiri yang digeser.
-            let Some((px, py, _)) = x11::pointer() else {
+            let Some((px, py, _)) = platform::pointer() else {
                 return;
             };
             let mut st = shared.borrow_mut();
@@ -825,13 +822,11 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
             else {
                 return;
             };
-            let nx = sx + (px - p0x) as i32;
-            let ny = sy + (py - p0y) as i32;
+            let nx = sx + (px - p0x);
+            let ny = sy + (py - p0y);
             if let Some(w) = &st.widget {
-                if let Some(xid) = x11::gtk_window_xid(&w.window) {
-                    if x11::move_window(xid, nx, ny).is_ok() {
-                        st.drag_moved = true;
-                    }
+                if platform::move_window(&w.window, nx, ny).is_ok() {
+                    st.drag_moved = true;
                 }
             }
         });
@@ -850,13 +845,11 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
                 return;
             }
             if let Some(w) = &st.widget {
-                if let Some(xid) = x11::gtk_window_xid(&w.window) {
-                    if let Some((x, y)) = x11::window_position(xid) {
-                        st.pos_override = Some((x, y));
-                        st.cfg.widget_x = Some(x);
-                        st.cfg.widget_y = Some(y);
-                        let _ = st.cfg.save();
-                    }
+                if let Some((x, y)) = platform::window_position(&w.window) {
+                    st.pos_override = Some((x, y));
+                    st.cfg.widget_x = Some(x);
+                    st.cfg.widget_y = Some(y);
+                    let _ = st.cfg.save();
                 }
             }
         });
@@ -895,25 +888,19 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
     // memastikan window manager sudah menerima map request).
     let win_ref = window.clone();
     glib::timeout_add_local_once(Duration::from_millis(40), move || {
-        if let Some(xid) = x11::gtk_window_xid(&win_ref) {
-            let _ = x11::set_widget_states(xid);
-        }
+        platform::set_widget_states(&win_ref);
     });
     let win_ref = window.clone();
     let shared2 = shared.clone();
     glib::timeout_add_local_once(Duration::from_millis(180), move || {
-        if let Some(xid) = x11::gtk_window_xid(&win_ref) {
-            let _ = x11::set_widget_states(xid);
-        }
+        platform::set_widget_states(&win_ref);
         let mut st = shared2.borrow_mut();
         st.position_widget();
     });
     let win_ref = window.clone();
     let shared2 = shared.clone();
     glib::timeout_add_local_once(Duration::from_millis(650), move || {
-        if let Some(xid) = x11::gtk_window_xid(&win_ref) {
-            let _ = x11::set_widget_states(xid);
-        }
+        platform::set_widget_states(&win_ref);
         let mut st = shared2.borrow_mut();
         st.position_widget();
     });
@@ -923,9 +910,7 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
         let win = win.clone();
         let shared = shared_map.clone();
         glib::timeout_add_local_once(Duration::from_millis(60), move || {
-            if let Some(xid) = x11::gtk_window_xid(&win) {
-                let _ = x11::set_widget_states(xid);
-            }
+            platform::set_widget_states(&win);
             let mut st = shared.borrow_mut();
             st.position_widget();
         });
@@ -1158,15 +1143,13 @@ fn on_tick(shared: &Rc<RefCell<AppState>>) {
             notify::check_and_fire(cfg, times, &now, notified);
         }
 
-        // 6) Watchdog state X11: pastikan BELOW/STICKY/SKIP_* selalu aktif
-        //    (window manager bisa melepasnya saat jendela teraktifkan).
+        // 6) Watchdog state desktop: pastikan widget tetap di dasar z-order &
+        //    tidak muncul di taskbar (WM bisa melepasnya saat jendela aktif).
         st.tick_count = st.tick_count.wrapping_add(1);
         if st.tick_count % 4 == 0 {
             if let Some(w) = &st.widget {
                 if w.window.is_visible() {
-                    if let Some(xid) = x11::gtk_window_xid(&w.window) {
-                        let _ = x11::ensure_widget_states(xid);
-                    }
+                    platform::ensure_widget_states(&w.window);
                 }
             }
         }
@@ -1385,8 +1368,28 @@ fn dispatch(
 }
 
 fn main() -> glib::ExitCode {
+    // `--version` / `-V`: berguna untuk installer & pengecekan cepat tanpa GUI.
+    if std::env::args().skip(1).any(|a| a == "--version" || a == "-V") {
+        println!("muslim-widget {}", env!("CARGO_PKG_VERSION"));
+        return glib::ExitCode::SUCCESS;
+    }
+
+    // Di Linux, utamakan backend X11 (termasuk lewat XWayland) agar posisi
+    // widget, drag, dan state desktop bekerja sama seperti sebelumnya.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("GDK_BACKEND").is_none() && std::env::var_os("DISPLAY").is_some() {
+        std::env::set_var("GDK_BACKEND", "x11");
+    }
+
     glib::set_application_name("Muslim Widget");
     glib::set_prgname(Some("muslim-widget"));
+
+    #[cfg(target_os = "macos")]
+    {
+        // Identitas bundle untuk pusat notifikasi macOS.
+        let _ = notify_rust::set_application("com.muslimwidget.desktop");
+    }
+
     let app = gtk::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
@@ -1422,7 +1425,7 @@ mod tests {
 
     #[test]
     fn widget_positions_cover_all_seven_presets() {
-        let wa = x11::WorkArea {
+        let wa = platform::WorkArea {
             x: 0,
             y: 30,
             w: 1920,
@@ -1449,7 +1452,7 @@ mod tests {
 
     #[test]
     fn widget_positions_never_negative_when_window_larger_than_workarea() {
-        let wa = x11::WorkArea {
+        let wa = platform::WorkArea {
             x: 0,
             y: 30,
             w: 300,
