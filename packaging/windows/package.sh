@@ -12,6 +12,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT_DIR="${1:-$ROOT/dist}"
 VERSION="${2:-0.1.0}"
+mkdir -p "$OUT_DIR"
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 MINGW_PREFIX="${MINGW_PREFIX:-/ucrt64}"
 EXE="$ROOT/target/release/muslim-widget.exe"
 STAGE="$OUT_DIR/muslim-widget-windows"
