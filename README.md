@@ -52,6 +52,8 @@ Dihitung dari baris & byte file kode aplikasi di repositori (tidak termasuk `Car
 | TOML (`Cargo.toml`) | 19 | 511 | 0,2% | 0,2% |
 
 > Jika `Cargo.lock` (1.982 baris, 49.323 byte) ikut dihitung, porsi Rust menjadi **69,1% byte / 63,6% baris** dan `Cargo.lock` 15,8% byte. GitHub Linguist umumnya mengecualikan lockfile dari statistik bahasa.
+>
+> **Bilah bahasa GitHub** hanya menghitung Rust, JavaScript, dan CSS (SVG/JSON/TOML tidak masuk hitungan Linguist): **Rust ±91,0%**, JavaScript ±5,6%, CSS ±3,4%.
 
 ---
 
