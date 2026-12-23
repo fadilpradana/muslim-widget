@@ -37,25 +37,41 @@ cp "$EXE" "$STAGE/bin/"
 # ── 1) Kumpulkan seluruh DLL dependensi (rekursif via ldd) ──────────────────
 declare -A SEEN=()
 collect_deps() {
-  local target="$1" line cand dll base
+  local target="$1" line tok low dll base
   while IFS= read -r line; do
-    cand="$(printf '%s\n' "$line" | tr '\\' '/' | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /(mingw64|ucrt64|clang64)\/bin\/.*\.dll$/i) { print $i; exit } }')"
-    [ -n "$cand" ] || continue
-    dll="$cand"
-    if [ ! -f "$dll" ] && command -v cygpath >/dev/null 2>&1; then
-      dll="$(cygpath -u "$cand" 2>/dev/null || printf '%s' "$cand")"
-    fi
-    [ -f "$dll" ] || continue
-    base="$(basename "$dll")"
-    if [ -z "${SEEN[$base]:-}" ]; then
-      SEEN[$base]=1
-      cp -L "$dll" "$STAGE/bin/$base"
-      collect_deps "$dll"
-    fi
+    for tok in $(printf '%s\n' "$line" | tr '\\' '/'); do
+      low="$(printf '%s' "$tok" | tr 'A-Z' 'a-z')"
+      case "$low" in
+        *.dll) ;;
+        *) continue ;;
+      esac
+      case "$low" in
+        *mingw64/bin/*|*ucrt64/bin/*|*clang64/bin/*)
+          dll="$tok"
+          if [ ! -f "$dll" ] && command -v cygpath >/dev/null 2>&1; then
+            dll="$(cygpath -u "$tok" 2>/dev/null || printf '%s' "$tok")"
+          fi
+          ;;
+        */*) continue ;;  # DLL sistem Windows (C:/Windows/...)
+        *) dll="$MINGW_PREFIX/bin/$tok" ;;
+      esac
+      [ -f "$dll" ] || continue
+      base="$(basename "$dll")"
+      if [ -z "${SEEN[$base]:-}" ]; then
+        SEEN[$base]=1
+        cp -L "$dll" "$STAGE/bin/$base"
+        collect_deps "$dll"
+      fi
+    done
   done < <(ldd "$target" 2>/dev/null || true)
 }
 
 collect_deps "$EXE"
+if [ ! -f "$STAGE/bin/libgtk-4-1.dll" ]; then
+  echo "Gagal mengumpulkan DLL GTK4 dari ldd. Contoh keluaran ldd:" >&2
+  ldd "$EXE" 2>&1 | head -20 >&2 || true
+  exit 1
+fi
 for helper in gspawn-win64-helper.exe gspawn-win64-helper-console.exe; do
   if [ -f "$MINGW_PREFIX/bin/$helper" ]; then
     cp -L "$MINGW_PREFIX/bin/$helper" "$STAGE/bin/"
