@@ -30,6 +30,82 @@ pub struct HijriDate {
     pub day: u32,
 }
 
+/// Nama bulan Gregorian dalam bahasa Indonesia.
+pub const GREGORIAN_MONTH_NAMES: [&str; 12] = [
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
+    "Desember",
+];
+
+/// Singkatan hari Senin–Minggu (urutan num_days_from_monday 0..6).
+pub const WEEKDAY_SHORT: [&str; 7] = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
+
+/// Jumlah hari dalam bulan Gregorian.
+pub fn days_in_month(year: i32, month: u32) -> u32 {
+    let (ny, nm) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    if let (Some(next), Some(_)) = (
+        NaiveDate::from_ymd_opt(ny, nm, 1),
+        NaiveDate::from_ymd_opt(year, month, 1),
+    ) {
+        let last = next - chrono::Duration::days(1);
+        last.day()
+    } else {
+        30
+    }
+}
+
+/// Label judul bulan untuk kalender gabungan:
+/// `(judul_gregorian, label_hijriah)` mis. `("Desember 2026", "Jumadil Akhir – Rajab 1448 H")`.
+pub fn month_span_label(year: i32, month: u32, offset_days: i32) -> (String, String) {
+    let first = NaiveDate::from_ymd_opt(year, month, 1)
+        .unwrap_or_else(|| NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
+    let last = NaiveDate::from_ymd_opt(year, month, days_in_month(year, month))
+        .unwrap_or(first);
+    let h1 = from_gregorian(first, offset_days);
+    let h2 = from_gregorian(last, offset_days);
+    let greg = format!(
+        "{} {}",
+        GREGORIAN_MONTH_NAMES[(month.clamp(1, 12) - 1) as usize],
+        year
+    );
+    let hijri = if h1.month == h2.month && h1.year == h2.year {
+        format!(
+            "{} {} H",
+            MONTH_NAMES[(h1.month - 1) as usize],
+            h1.year
+        )
+    } else if h1.year == h2.year {
+        format!(
+            "{} – {} {} H",
+            MONTH_NAMES[(h1.month - 1) as usize],
+            MONTH_NAMES[(h2.month - 1) as usize],
+            h2.year
+        )
+    } else {
+        format!(
+            "{} {} – {} {} H",
+            MONTH_NAMES[(h1.month - 1) as usize],
+            h1.year,
+            MONTH_NAMES[(h2.month - 1) as usize],
+            h2.year
+        )
+    };
+    (greg, hijri)
+}
+
 /// Julian Day Number (integer) untuk tanggal Gregorian.
 pub fn gregorian_to_jdn(date: NaiveDate) -> i64 {
     let y = date.year() as i64;
@@ -131,5 +207,26 @@ mod tests {
         assert_eq!(format_id(d(2026, 12, 22), 0), "12 Rajab 1448 H");
         assert_eq!(format_id(d(2026, 12, 22), 1), "13 Rajab 1448 H");
         assert_eq!(format_id(d(2026, 2, 18), 0), "1 Ramadan 1447 H");
+    }
+
+    #[test]
+    fn gregorian_month_lengths() {
+        assert_eq!(days_in_month(2026, 12), 31);
+        assert_eq!(days_in_month(2026, 2), 28);
+        assert_eq!(days_in_month(2028, 2), 29);
+        assert_eq!(days_in_month(2026, 4), 30);
+    }
+
+    #[test]
+    fn combined_month_span_labels() {
+        let (g, h) = month_span_label(2026, 12, 0);
+        assert_eq!(g, "Desember 2026");
+        assert_eq!(h, "Jumadil Akhir – Rajab 1448 H");
+        // Koreksi +1 hari tetap menghasilkan rentang bulan yang wajar.
+        let (_, h1) = month_span_label(2026, 12, 1);
+        assert!(h1.contains("1448 H"));
+        // Bulan yang seluruhnya dalam satu bulan Hijriah.
+        let (_, h2) = month_span_label(2026, 8, 0);
+        assert!(h2.contains("H"));
     }
 }

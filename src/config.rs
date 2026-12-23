@@ -247,6 +247,10 @@ pub struct Config {
     pub show_title: bool,
     /// Tampilkan tanggal Hijriah (widget + dropdown top bar).
     pub show_hijri: bool,
+    /// Tampilkan kalender Hijriah + Masehi satu bulan di widget.
+    pub show_calendar: bool,
+    /// Tampilkan kotak hitung mundur "Menuju <sholat>" di widget.
+    pub show_countdown: bool,
     /// Koreksi hari Hijriah (-2..=+2).
     pub hijri_offset_days: i32,
     /// Opasitas background card (0.0 = transparan, 1.0 = solid).
@@ -291,6 +295,8 @@ impl Default for Config {
 
             show_title: true,
             show_hijri: true,
+            show_calendar: true,
+            show_countdown: true,
             hijri_offset_days: 0,
             opacity: 0.84,
             popup_opacity: 0.92,
@@ -304,7 +310,7 @@ impl Default for Config {
             position: WidgetPosition::TopRight,
             margin_x: 24,
             margin_y: 24,
-            time_separator: TimeSeparator::Dot,
+            time_separator: TimeSeparator::Colon,
             show_widget: true,
             widget_x: None,
             widget_y: None,
@@ -485,13 +491,13 @@ mod tests {
         assert!(c.notify_before_enabled);
         assert_eq!(c.notify_before_minutes, 10);
         assert!(c.notify_at_time);
-        assert_eq!(c.time_separator, TimeSeparator::Dot);
+        assert_eq!(c.time_separator, TimeSeparator::Colon);
         assert_eq!(c.position, WidgetPosition::TopRight);
         assert_eq!(c.opacity, 0.84);
         assert_eq!(c.border_radius, 16.0);
         assert!(c.show_imsak && c.show_terbit && c.show_syuruq);
         assert!(c.show_widget);
-        assert!(c.show_title && c.show_hijri);
+        assert!(c.show_title && c.show_hijri && c.show_calendar && c.show_countdown);
         assert_eq!(c.hijri_offset_days, 0);
         assert_eq!(c.popup_opacity, 0.92);
         assert!(c.widget_x.is_none() && c.widget_y.is_none());
@@ -505,7 +511,7 @@ mod tests {
         assert_eq!(c.offsets.dzuhur, 0);
         assert_eq!(c.accent_color, "#38bdf8");
         assert_eq!(c.ashar_method, AsharMethod::Syafii);
-        assert!(c.show_title && c.show_hijri);
+        assert!(c.show_title && c.show_hijri && c.show_calendar && c.show_countdown);
         assert_eq!(c.popup_opacity, 0.92);
     }
 

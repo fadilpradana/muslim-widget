@@ -58,6 +58,8 @@ pub struct SettingsUi {
     show_widget: gtk::Switch,
     show_title: gtk::Switch,
     show_hijri: gtk::Switch,
+    show_calendar: gtk::Switch,
+    show_countdown: gtk::Switch,
     hijri_offset: gtk::SpinButton,
     show_imsak: gtk::Switch,
     show_terbit: gtk::Switch,
@@ -104,6 +106,8 @@ pub fn sync_all(shared: &Rc<RefCell<AppState>>, ui: &SettingsUi) {
     // Umum
     ui.show_title.set_active(cfg.show_title);
     ui.show_hijri.set_active(cfg.show_hijri);
+    ui.show_calendar.set_active(cfg.show_calendar);
+    ui.show_countdown.set_active(cfg.show_countdown);
     ui.hijri_offset.set_value(cfg.hijri_offset_days as f64);
     ui.show_imsak.set_active(cfg.show_imsak);
     ui.show_terbit.set_active(cfg.show_terbit);
@@ -336,6 +340,8 @@ fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<
     let (tab_umum, root_umum) = make_tab("Umum");
     let show_title;
     let show_hijri;
+    let show_calendar;
+    let show_countdown;
     let hijri_offset;
     let show_imsak;
     let show_terbit;
@@ -393,6 +399,40 @@ fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<
             "hint",
         ));
 
+        show_calendar = make_switch(cfg.show_calendar);
+        body.append(&field_row("Tampilkan kalender Hijriah bulanan", &show_calendar));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            show_calendar.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
+                    st.cfg.show_calendar = on;
+                });
+            });
+        }
+        body.append(&small_label(
+            "Kalender satu bulan (Masehi + Hijriah digabung) tampil di bagian bawah widget, dengan tanggal hari ini disorot.",
+            "hint",
+        ));
+
+        show_countdown = make_switch(cfg.show_countdown);
+        body.append(&field_row("Tampilkan hitung mundur sholat berikutnya", &show_countdown));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            show_countdown.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                apply(&shared, &syncing, SettingsChange::RELAYOUT, |st| {
+                    st.cfg.show_countdown = on;
+                });
+            });
+        }
+        body.append(&small_label(
+            "Kotak “Menuju <nama sholat>” beserta hitung mundurnya bisa disembunyikan bila tidak diperlukan.",
+            "hint",
+        ));
+
         show_imsak = make_switch(cfg.show_imsak);
         body.append(&field_row("Tampilkan baris Imsak di widget", &show_imsak));
         {
@@ -438,7 +478,7 @@ fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<
     {
         let (sec, body) = section(
             "Top Bar GNOME",
-            "Indikator top bar menampilkan sholat wajib berikutnya, mis. “Maghrib: 17.40”.",
+            "Indikator top bar menampilkan sholat wajib berikutnya, mis. “Maghrib 17:40”.",
         );
 
         separator = gtk::DropDown::from_strings(&TimeSeparator::LABELS);
@@ -456,7 +496,7 @@ fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<
             });
         }
         body.append(&small_label(
-            "Contoh: “Maghrib: 17.40” (titik) atau “Maghrib: 17:40” (titik dua). Transparansi panel dropdown bisa diatur di tab Tampilan.",
+            "Contoh di top bar: “Maghrib 17.40” (titik) atau “Maghrib 17:40” (titik dua) — tanpa titik dua setelah nama sholat. Transparansi panel dropdown bisa diatur di tab Tampilan.",
             "hint",
         ));
         root_umum.append(&sec);
@@ -1162,6 +1202,8 @@ fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<
         show_widget,
         show_title,
         show_hijri,
+        show_calendar,
+        show_countdown,
         hijri_offset,
         show_imsak,
         show_terbit,

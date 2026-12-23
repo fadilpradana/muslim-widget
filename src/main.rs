@@ -20,7 +20,7 @@ mod status;
 mod theme;
 mod x11;
 
-use chrono::{DateTime, Local, Timelike};
+use chrono::{DateTime, Datelike, Local, Timelike};
 use config::{format_hhmm_sep, Config, LocationMode, WidgetPosition};
 use gtk::gio::prelude::*;
 use gtk::prelude::*;
@@ -48,6 +48,13 @@ pub struct RowWidgets {
     pub time: gtk::Label,
 }
 
+/// Satu sel tanggal pada kalender gabungan Hijriah–Masehi.
+pub struct CalCell {
+    pub container: gtk::Box,
+    pub greg: gtk::Label,
+    pub hijri: gtk::Label,
+}
+
 /// Handle UI widget wallpaper.
 pub struct WidgetUi {
     pub window: gtk::ApplicationWindow,
@@ -55,10 +62,15 @@ pub struct WidgetUi {
     pub title_label: gtk::Label,
     pub loc_label: gtk::Label,
     pub hijri_label: gtk::Label,
+    pub cd_box: gtk::Box,
     pub cd_icon: gtk::Image,
     pub cd_title: gtk::Label,
     pub cd_time: gtk::Label,
     pub rows: Vec<RowWidgets>,
+    pub cal_box: gtk::Box,
+    pub cal_title: gtk::Label,
+    pub cal_sub: gtk::Label,
+    pub cal_cells: Vec<CalCell>,
     #[allow(dead_code)]
     pub move_action: gio::SimpleAction,
     #[allow(dead_code)]
@@ -171,6 +183,8 @@ impl AppState {
         let show_widget = self.cfg.show_widget;
         let show_title = self.cfg.show_title;
         let show_hijri = self.cfg.show_hijri;
+        let show_calendar = self.cfg.show_calendar;
+        let show_countdown = self.cfg.show_countdown;
         let hijri_text = hijri::format_id(self.date, self.cfg.hijri_offset_days);
         let move_mode = self.move_mode;
 
@@ -222,6 +236,13 @@ impl AppState {
         }
         w.cd_time
             .set_label(&hisab::format_countdown(self.next.remaining_secs));
+        w.cd_box.set_visible(show_countdown);
+
+        // Kalender gabungan Hijriah–Masehi satu bulan (bulan Gregorian berjalan).
+        w.cal_box.set_visible(show_calendar);
+        if show_calendar {
+            update_calendar(w, self.date, self.cfg.hijri_offset_days);
+        }
 
         if move_mode {
             w.card.add_css_class("move-mode");
@@ -336,6 +357,40 @@ impl AppState {
     }
 }
 
+/// Perbarui grid kalender gabungan untuk bulan Gregorian dari `date`.
+fn update_calendar(w: &WidgetUi, date: chrono::NaiveDate, hijri_offset: i32) {
+    let year = date.year();
+    let month = date.month();
+    let (title, sub) = hijri::month_span_label(year, month, hijri_offset);
+    w.cal_title.set_label(&title);
+    w.cal_sub.set_label(&sub);
+
+    let Some(first) = chrono::NaiveDate::from_ymd_opt(year, month, 1) else {
+        return;
+    };
+    let days = hijri::days_in_month(year, month) as i32;
+    let lead = first.weekday().num_days_from_monday() as i32;
+
+    for (idx, cell) in w.cal_cells.iter().enumerate() {
+        let day_index = idx as i32 - lead;
+        if day_index >= 0 && day_index < days {
+            let cell_date = first + chrono::Duration::days(day_index as i64);
+            let h = hijri::from_gregorian(cell_date, hijri_offset);
+            cell.greg.set_label(&format!("{}", day_index + 1));
+            cell.hijri.set_label(&format!("{}", h.day));
+            if cell_date == date {
+                cell.container.add_css_class("cal-today");
+            } else {
+                cell.container.remove_css_class("cal-today");
+            }
+            cell.container.set_visible(true);
+        } else {
+            cell.container.remove_css_class("cal-today");
+            cell.container.set_visible(false);
+        }
+    }
+}
+
 /// Jam lokal desimal (0.0–24.0) dari `DateTime<Local>`.
 fn local_hours(now: &DateTime<Local>) -> f64 {
     let t = now.time();
@@ -435,6 +490,58 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
             time: time_label,
         });
     }
+
+    // ── Kalender Hijriah + Masehi satu bulan ─────────────────────
+    let cal_box = gtk::Box::new(gtk::Orientation::Vertical, 5);
+    cal_box.add_css_class("calendar");
+    let cal_title = gtk::Label::new(Some(""));
+    cal_title.add_css_class("cal-title");
+    cal_title.set_halign(gtk::Align::Start);
+    cal_title.set_hexpand(true);
+    let cal_sub = gtk::Label::new(Some(""));
+    cal_sub.add_css_class("cal-sub");
+    cal_sub.set_halign(gtk::Align::Start);
+    cal_sub.set_hexpand(true);
+    cal_sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    cal_box.append(&cal_title);
+    cal_box.append(&cal_sub);
+
+    let cal_grid = gtk::Grid::new();
+    cal_grid.set_column_homogeneous(true);
+    cal_grid.set_row_homogeneous(true);
+    cal_grid.set_column_spacing(2);
+    cal_grid.set_row_spacing(2);
+    for (col, wd) in hijri::WEEKDAY_SHORT.iter().enumerate() {
+        let l = gtk::Label::new(Some(wd));
+        l.add_css_class("cal-weekday");
+        l.set_halign(gtk::Align::Center);
+        cal_grid.attach(&l, col as i32, 0, 1, 1);
+    }
+    let mut cal_cells = Vec::with_capacity(42);
+    for idx in 0..42usize {
+        let cell = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        cell.add_css_class("cal-cell");
+        cell.set_halign(gtk::Align::Fill);
+        cell.set_valign(gtk::Align::Fill);
+        let greg = gtk::Label::new(Some(""));
+        greg.add_css_class("cal-greg");
+        greg.set_halign(gtk::Align::Center);
+        let hij = gtk::Label::new(Some(""));
+        hij.add_css_class("cal-hijri");
+        hij.set_halign(gtk::Align::Center);
+        cell.append(&greg);
+        cell.append(&hij);
+        let col = (idx % 7) as i32;
+        let row = (idx / 7 + 1) as i32;
+        cal_grid.attach(&cell, col, row, 1, 1);
+        cal_cells.push(CalCell {
+            container: cell,
+            greg,
+            hijri: hij,
+        });
+    }
+    cal_box.append(&cal_grid);
+    card.append(&cal_box);
 
     // ── Menu klik kanan ──────────────────────────────────────────
     let act_settings = gio::SimpleAction::new("settings", None);
@@ -625,10 +732,15 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
             title_label: title,
             loc_label,
             hijri_label,
+            cd_box,
             cd_icon,
             cd_title,
             cd_time,
             rows,
+            cal_box,
+            cal_title,
+            cal_sub,
+            cal_cells,
             move_action,
             popover,
         });

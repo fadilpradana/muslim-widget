@@ -205,3 +205,62 @@ notebook tab {
   font-weight: 700;
   padding: 3px 10px;
 }
+
+
+/* ═══════════════════════════════════════════════════════════════
+   Kalender Hijriah + Masehi (satu bulan)
+   ═══════════════════════════════════════════════════════════════ */
+.calendar {
+  border-top: 1px solid @BORDER@;
+  margin-top: 10px;
+  padding-top: 8px;
+}
+
+.cal-title {
+  color: @TEXT@;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.cal-sub {
+  color: @ACCENT@;
+  font-size: 10.5px;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.cal-weekday {
+  color: @TEXT_MUTED@;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding-bottom: 2px;
+}
+
+.cal-cell {
+  border-radius: @RADIUS_SMALL@px;
+  border: 1px solid transparent;
+  padding: 2px 0 2px 0;
+}
+
+.cal-greg {
+  color: @TEXT_SOFT@;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.cal-hijri {
+  color: @TEXT_MUTED@;
+  font-size: 8.5px;
+  font-weight: 500;
+}
+
+.cal-today {
+  background-color: @ACCENT_BG@;
+  border-color: @ACCENT_BORDER_STRONG@;
+}
+
+.cal-today .cal-greg,
+.cal-today .cal-hijri {
+  color: @ACCENT@;
+  font-weight: 800;
+}

@@ -162,7 +162,7 @@ class MuslimIndicator extends PanelMenu.Button {
 
         let text = 'Muslim Widget';
         if (status)
-            text = `${status.next_name}: ${status.next_time}`;
+            text = `${status.next_name} ${status.next_time}`;
         if (this._label.text !== text)
             this._label.text = text;
 
