@@ -106,6 +106,19 @@ if [ -f "$RES/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache.in" ]; then
 fi
 export GDK_PIXBUF_MODULEDIR="$RES/lib/gdk-pixbuf-2.0/2.10.0/loaders"
 
+# Aturan fontconfig di-bundle dengan placeholder @RESOURCES@ (aplikasi bisa
+# dipindah folder); materialisasi ke cache dengan path absolut saat dijalankan.
+CONF_DIR="$RES/etc/fonts/conf.d"
+if [ -d "$CONF_DIR" ]; then
+  rm -rf "$CACHE/fonts-conf.d"
+  mkdir -p "$CACHE/fonts-conf.d"
+  for f in "$CONF_DIR"/*.conf; do
+    [ -f "$f" ] || continue
+    sed "s|@RESOURCES@|$RES|g" "$f" > "$CACHE/fonts-conf.d/$(basename "$f")"
+  done
+  CONF_DIR="$CACHE/fonts-conf.d"
+fi
+
 cat > "$CACHE/fonts.conf" <<FONTCONF
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
@@ -115,7 +128,7 @@ cat > "$CACHE/fonts.conf" <<FONTCONF
   <dir>$HOME/Library/Fonts</dir>
   <dir>$RES/share/fonts</dir>
   <cachedir>$CACHE/fontconfig</cachedir>
-  <include ignore_missing="yes">$RES/etc/fonts/conf.d</include>
+  <include ignore_missing="yes">$CONF_DIR</include>
 </fontconfig>
 FONTCONF
 export FONTCONFIG_FILE="$CACHE/fonts.conf"

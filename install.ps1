@@ -77,15 +77,13 @@ try {
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     Copy-Item -Path (Join-Path $ExtractDir "*") -Destination $InstallDir -Recurse -Force
 
-    $InstallPosix = ($InstallDir -replace "\\", "/")
-
     # 1) Materialisasi loaders.cache & fonts.conf dengan path absolut folder instalasi.
     $setupScript = Join-Path $InstallDir "setup-runtime.ps1"
     if (Test-Path $setupScript) {
         & $setupScript -Root $InstallDir
     }
 
-    # 3) Shortcut Start Menu (membuka Pengaturan) & Startup (widget otomatis).
+    # 2) Shortcut Start Menu (membuka Pengaturan) & Startup (widget otomatis).
     $shell = New-Object -ComObject WScript.Shell
     New-Item -ItemType Directory -Force -Path $StartMenu, $StartupDir | Out-Null
     $icon = Join-Path $InstallDir "muslim-widget.ico"
