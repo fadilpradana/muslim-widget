@@ -196,15 +196,23 @@ while [ "$i" -lt "${#LOADER_ORIG[@]}" ]; do
   sed -i '' -E "s|\"[^\"]*/${base_re}\"|\"@RESOURCES@/lib/gdk-pixbuf-2.0/2.10.0/loaders/${base}\"|g" "$CACHE_TMP"
   i=$((i + 1))
 done
+PATHS_TMP="$(mktemp)"
 BAD_TMP="$(mktemp)"
-grep '^"' "$CACHE_TMP" | grep -v '^"@RESOURCES@/' > "$BAD_TMP" || true
+grep -E '^"[^"]*\.(so|dylib)"$' "$CACHE_TMP" > "$PATHS_TMP" || true
+if [ ! -s "$PATHS_TMP" ]; then
+  echo "loaders.cache tidak memuat path loader apa pun" >&2
+  cat "$CACHE_TMP" >&2 || true
+  rm -f "$CACHE_TMP" "$ERR_TMP" "$PATHS_TMP" "$BAD_TMP"
+  exit 1
+fi
+grep -v '^"@RESOURCES@/' "$PATHS_TMP" > "$BAD_TMP" || true
 if [ -s "$BAD_TMP" ]; then
   echo "Ada path loader yang gagal ditulis ulang di loaders.cache:" >&2
   cat "$BAD_TMP" >&2 || true
-  rm -f "$CACHE_TMP" "$ERR_TMP" "$BAD_TMP"
+  rm -f "$CACHE_TMP" "$ERR_TMP" "$PATHS_TMP" "$BAD_TMP"
   exit 1
 fi
-rm -f "$BAD_TMP"
+rm -f "$PATHS_TMP" "$BAD_TMP"
 if ! grep -q '"svg"' "$CACHE_TMP"; then
   echo "Loader SVG tidak ditemukan di loaders.cache (librsvg tanpa gdk-pixbuf loader?)" >&2
   cat "$ERR_TMP" >&2 || true

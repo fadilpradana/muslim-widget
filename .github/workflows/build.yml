@@ -124,7 +124,7 @@ jobs:
             export MAMBA_ROOT_PREFIX="$RUNNER_TEMP/micromamba-root"
             "$RUNNER_TEMP/micromamba/bin/micromamba" create -y \
               -p "$RUNNER_TEMP/conda-env" -c conda-forge \
-              gtk4 librsvg adwaita-icon-theme pkg-config
+              gtk4 librsvg adwaita-icon-theme pkg-config zlib expat libxml2-devel gettext
             ENV_PREFIX="$RUNNER_TEMP/conda-env"
             echo "$ENV_PREFIX/bin" >> "$GITHUB_PATH"
             {

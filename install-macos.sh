@@ -89,7 +89,7 @@ build_from_source() {
       | tar -xvj -C "$TMP/micromamba" bin/micromamba
     MAMBA_ROOT_PREFIX="$TMP/micromamba-root" "$TMP/micromamba/bin/micromamba" create -y \
       -p "$env_prefix" -c conda-forge \
-      gtk4 librsvg adwaita-icon-theme pkg-config
+      gtk4 librsvg adwaita-icon-theme pkg-config zlib expat libxml2-devel gettext
     export CONDA_PREFIX="$env_prefix"
     export PKG_CONFIG_PATH="$env_prefix/lib/pkgconfig"
     export LIBRARY_PATH="$env_prefix/lib"

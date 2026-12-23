@@ -53,19 +53,20 @@ for loader in "${LOADERS[@]}"; do
 done
 
 # ── 2) Kumpulkan seluruh DLL dependensi (closure PE, cepat & deterministik) ─
-ROOT_ARGS=("$(cygpath -m "$EXE")")
+ROOT_ARGS=("$EXE")
 for loader in "${LOADERS[@]}"; do
-  ROOT_ARGS+=("$(cygpath -m "$loader")")
+  ROOT_ARGS+=("$loader")
 done
 for helper in gspawn-win64-helper.exe gspawn-win64-helper-console.exe; do
   if [ -f "$MINGW_PREFIX/bin/$helper" ]; then
     cp -L "$MINGW_PREFIX/bin/$helper" "$STAGE/bin/"
-    ROOT_ARGS+=("$(cygpath -m "$MINGW_PREFIX/bin/$helper")")
+    ROOT_ARGS+=("$MINGW_PREFIX/bin/$helper")
   fi
 done
-"$PY" "$(cygpath -m "$ROOT/packaging/windows/collect-dlls.py")" \
-  --prefix "$(cygpath -m "$MINGW_PREFIX")" \
-  --dest "$(cygpath -m "$STAGE/bin")" \
+# Python MSYS2 memakai path POSIX (bukan D:/...), jadi teruskan path apa adanya.
+"$PY" "$ROOT/packaging/windows/collect-dlls.py" \
+  --prefix "$MINGW_PREFIX" \
+  --dest "$STAGE/bin" \
   "${ROOT_ARGS[@]}"
 
 # ── 3) Cache loader gdk-pixbuf dengan placeholder @MW_HOME@ ─────────────────
