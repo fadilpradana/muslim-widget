@@ -105,9 +105,34 @@ jobs:
 
       - name: Install dependencies
         run: |
-          brew update || true
-          brew install gtk4 librsvg dylibbundler pkg-config
-          pkg-config --modversion gtk4
+          set -euo pipefail
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            brew update || true
+            brew install gtk4 librsvg dylibbundler pkg-config adwaita-icon-theme
+            pkg-config --modversion gtk4
+          else
+            # Homebrew tidak lagi menyediakan bottle x86_64 untuk GTK4 (harus
+            # build dari source >20 menit), jadi pakai conda-forge via micromamba.
+            brew install dylibbundler
+            mkdir -p "$RUNNER_TEMP/micromamba"
+            curl -Ls https://micro.mamba.pm/api/micromamba/osx-64/latest \
+              | tar -xvj -C "$RUNNER_TEMP/micromamba" bin/micromamba
+            export MAMBA_ROOT_PREFIX="$RUNNER_TEMP/micromamba-root"
+            "$RUNNER_TEMP/micromamba/bin/micromamba" create -y \
+              -p "$RUNNER_TEMP/conda-env" -c conda-forge \
+              gtk4 librsvg adwaita-icon-theme pkg-config
+            ENV_PREFIX="$RUNNER_TEMP/conda-env"
+            echo "$ENV_PREFIX/bin" >> "$GITHUB_PATH"
+            {
+              echo "CONDA_PREFIX=$ENV_PREFIX"
+              echo "PKG_CONFIG_PATH=$ENV_PREFIX/lib/pkgconfig"
+              echo "LIBRARY_PATH=$ENV_PREFIX/lib"
+              echo "CPATH=$ENV_PREFIX/include"
+              echo "DYLD_FALLBACK_LIBRARY_PATH=$ENV_PREFIX/lib"
+              echo "RUSTFLAGS=-L native=$ENV_PREFIX/lib -C link-arg=-Wl,-rpath,$ENV_PREFIX/lib"
+            } >> "$GITHUB_ENV"
+            "$ENV_PREFIX/bin/pkg-config" --modversion gtk4
+          fi
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -115,6 +140,10 @@ jobs:
 
       - name: Build & test
         run: |
+          set -euo pipefail
+          if [ -n "${CONDA_PREFIX:-}" ]; then
+            export DYLD_FALLBACK_LIBRARY_PATH="$CONDA_PREFIX/lib"
+          fi
           cargo test --release --locked
           cargo build --release --locked
           ./target/release/muslim-widget --version
@@ -123,6 +152,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
+          if [ -n "${CONDA_PREFIX:-}" ]; then
+            export GLIB_PREFIX="$CONDA_PREFIX"
+            export GTK4_PREFIX="$CONDA_PREFIX"
+            export GDK_PIXBUF_PREFIX="$CONDA_PREFIX"
+            export LIBRSVG_PREFIX="$CONDA_PREFIX"
+            export FONTCONFIG_PREFIX="$CONDA_PREFIX"
+            export ADWAITA_PREFIX="$CONDA_PREFIX"
+          fi
           packaging/macos/make-app.sh target/release/muslim-widget "dist/Muslim Widget.app" 0.1.0
           tar -C dist -czf "dist/muslim-widget-macos-${{ matrix.arch }}.tar.gz" "Muslim Widget.app"
           ls -lh "dist/muslim-widget-macos-${{ matrix.arch }}.tar.gz"

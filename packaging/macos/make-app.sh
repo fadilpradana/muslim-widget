@@ -1,83 +1,295 @@
 #!/usr/bin/env bash
 # Bangun "Muslim Widget.app" yang portabel di macOS.
 # Pemakaian: packaging/macos/make-app.sh <binary> <output.app> [versi]
+#
+# Mendukung dependensi dari Homebrew (arm64) maupun conda-forge (micromamba,
+# dipakai untuk build Intel karena Homebrew tidak lagi menyediakan bottle
+# x86_64 untuk GTK4). Prefix bisa dioverride lewat env:
+#   BREW_PREFIX, CONDA_PREFIX, GLIB_PREFIX, GTK4_PREFIX, GDK_PIXBUF_PREFIX,
+#   LIBRSVG_PREFIX, FONTCONFIG_PREFIX, ADWAITA_PREFIX
 set -euo pipefail
 
 BIN="${1:?path binary muslim-widget}"
 OUT_APP="${2:?path output .app}"
 VERSION="${3:-0.1.0}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BREW_PREFIX="${HOMEBREW_PREFIX:-$(brew --prefix 2>/dev/null || echo /opt/homebrew)}"
-GLIB_PREFIX="$(brew --prefix glib 2>/dev/null || echo "$BREW_PREFIX")"
-GDK_PIXBUF_PREFIX="$(brew --prefix gdk-pixbuf 2>/dev/null || echo "$BREW_PREFIX")"
-FONTCONFIG_PREFIX="$(brew --prefix fontconfig 2>/dev/null || echo "$BREW_PREFIX")"
 
 [ "$(uname -s)" = "Darwin" ] || { echo "make-app.sh hanya untuk macOS" >&2; exit 1; }
 [ -f "$BIN" ] || { echo "Binary tidak ditemukan: $BIN" >&2; exit 1; }
 for tool in dylibbundler rsvg-convert iconutil; do
-  command -v "$tool" >/dev/null 2>&1 || { echo "Butuh '$tool' (brew install dylibbundler librsvg)" >&2; exit 1; }
+  command -v "$tool" >/dev/null 2>&1 || { echo "Butuh '$tool' (brew install dylibbundler / conda install librsvg)" >&2; exit 1; }
 done
+
+BIN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
+OUT_PARENT="$(dirname "$OUT_APP")"
+mkdir -p "$OUT_PARENT"
+OUT_APP="$(cd "$OUT_PARENT" && pwd)/$(basename "$OUT_APP")"
+
+# ── 0) Lokasi prefix dependensi (Homebrew atau conda-forge) ─────────────────
+BREW_DEFAULT="$(brew --prefix 2>/dev/null || echo /opt/homebrew)"
+BREW_PREFIX="${BREW_PREFIX:-${HOMEBREW_PREFIX:-$BREW_DEFAULT}}"
+
+pkg_prefix() {
+  local pc="$1" fallback="$2" p=""
+  if command -v pkg-config >/dev/null 2>&1; then
+    p="$(pkg-config --variable=prefix "$pc" 2>/dev/null || true)"
+  fi
+  if [ -z "$p" ] || [ ! -d "$p" ]; then p="$fallback"; fi
+  printf '%s' "$p"
+}
+
+brew_prefix() {
+  local f="$1" p=""
+  p="$(brew --prefix "$f" 2>/dev/null || true)"
+  if [ -z "$p" ] || [ ! -d "$p" ]; then p="$BREW_PREFIX"; fi
+  printf '%s' "$p"
+}
+
+GLIB_PREFIX="${GLIB_PREFIX:-$(pkg_prefix glib-2.0 "$(brew_prefix glib)")}"
+GTK4_PREFIX="${GTK4_PREFIX:-$(pkg_prefix gtk4 "$(brew_prefix gtk4)")}"
+GDK_PIXBUF_PREFIX="${GDK_PIXBUF_PREFIX:-$(pkg_prefix gdk-pixbuf-2.0 "$(brew_prefix gdk-pixbuf)")}"
+LIBRSVG_PREFIX="${LIBRSVG_PREFIX:-$(pkg_prefix librsvg-2.0 "$(brew_prefix librsvg)")}"
+FONTCONFIG_PREFIX="${FONTCONFIG_PREFIX:-$(pkg_prefix fontconfig "$(brew_prefix fontconfig)")}"
+ADWAITA_PREFIX="${ADWAITA_PREFIX:-$(brew_prefix adwaita-icon-theme)}"
+
+# Hanya pakai CONDA_PREFIX bila memang environment GTK4 yang aktif (bukan
+# conda bawaan runner yang tidak berisi GTK4).
+CONDA_ACTIVE=0
+if [ -n "${CONDA_PREFIX:-}" ] && [ -f "$CONDA_PREFIX/lib/pkgconfig/gtk4.pc" ]; then
+  CONDA_ACTIVE=1
+fi
+
+PREFIX_LIST=""
+add_prefix() {
+  local p="${1:-}"
+  [ -n "$p" ] && [ -d "$p" ] || return 0
+  case "
+$PREFIX_LIST" in
+    *"
+$p
+"*) return 0 ;;
+  esac
+  PREFIX_LIST="${PREFIX_LIST}${p}
+"
+}
+
+if [ "$CONDA_ACTIVE" -eq 1 ]; then add_prefix "$CONDA_PREFIX"; fi
+add_prefix "$GTK4_PREFIX"
+add_prefix "$GLIB_PREFIX"
+add_prefix "$GDK_PIXBUF_PREFIX"
+add_prefix "$LIBRSVG_PREFIX"
+add_prefix "$FONTCONFIG_PREFIX"
+add_prefix "$ADWAITA_PREFIX"
+add_prefix "$BREW_PREFIX"
+
+DYLD_LIBS=""
+add_dyld_lib() {
+  local d="${1:-}"
+  [ -n "$d" ] && [ -d "$d" ] || return 0
+  case ":$DYLD_LIBS:" in
+    *":$d:"*) return 0 ;;
+  esac
+  if [ -n "$DYLD_LIBS" ]; then DYLD_LIBS="$DYLD_LIBS:$d"; else DYLD_LIBS="$d"; fi
+}
+for p in $PREFIX_LIST; do add_dyld_lib "$p/lib"; done
+add_dyld_lib "$BREW_PREFIX/lib"
+if [ "$CONDA_ACTIVE" -eq 1 ]; then add_dyld_lib "$CONDA_PREFIX/lib"; fi
+
+SEARCH_ARGS=()
+for p in $PREFIX_LIST; do
+  if [ -d "$p/lib" ]; then SEARCH_ARGS+=(-s "$p/lib/"); fi
+done
+
+find_tool() {
+  local name="$1" cand p
+  cand="$(command -v "$name" 2>/dev/null || true)"
+  if [ -n "$cand" ] && [ -x "$cand" ]; then printf '%s' "$cand"; return 0; fi
+  for p in $PREFIX_LIST; do
+    cand="$p/bin/$name"
+    if [ -x "$cand" ]; then printf '%s' "$cand"; return 0; fi
+  done
+  return 1
+}
 
 rm -rf "$OUT_APP"
 CONTENTS="$OUT_APP/Contents"
 MACOS="$CONTENTS/MacOS"
 RES="$CONTENTS/Resources"
 LIBS="$CONTENTS/libs"
-mkdir -p "$MACOS" "$RES/share/glib-2.0" "$RES/share/icons" "$RES/etc/fonts" \
-         "$RES/lib/gdk-pixbuf-2.0/2.10.0/loaders" "$LIBS"
+LOADER_STAGE="$RES/lib/gdk-pixbuf-2.0/2.10.0/loaders"
+mkdir -p "$MACOS" "$RES/share/glib-2.0/schemas" "$RES/share/icons" "$RES/etc/fonts" \
+         "$LOADER_STAGE" "$LIBS"
 
-# ── 1) Binary utama + bundel semua dylib (GTK4, GLib, Pango, Cairo, dsb.) ──
 cp "$BIN" "$MACOS/muslim-widget-bin"
 chmod 755 "$MACOS/muslim-widget-bin"
-dylibbundler -od -b -x "$MACOS/muslim-widget-bin" -d "$LIBS" -p "@executable_path/../libs/"
 
-# ── 2) Resource runtime GTK: schema, ikon Adwaita, loader gdk-pixbuf ────────
-if [ -d "$GLIB_PREFIX/share/glib-2.0/schemas" ]; then
-  cp -a "$GLIB_PREFIX/share/glib-2.0/schemas" "$RES/share/glib-2.0/"
-elif [ -d "$BREW_PREFIX/share/glib-2.0/schemas" ]; then
-  cp -a "$BREW_PREFIX/share/glib-2.0/schemas" "$RES/share/glib-2.0/"
-fi
-if [ -d "$BREW_PREFIX/share/icons/Adwaita" ]; then
-  cp -a "$BREW_PREFIX/share/icons/Adwaita" "$RES/share/icons/"
-fi
-if [ -d "$BREW_PREFIX/share/icons/hicolor" ]; then
-  mkdir -p "$RES/share/icons/hicolor"
-  [ -f "$BREW_PREFIX/share/icons/hicolor/index.theme" ] && cp "$BREW_PREFIX/share/icons/hicolor/index.theme" "$RES/share/icons/hicolor/"
-fi
-
-LOADER_DIR="$(find "$GDK_PIXBUF_PREFIX/lib" "$BREW_PREFIX/lib" -type d -path '*gdk-pixbuf-2.0*loaders' 2>/dev/null | head -n 1 || true)"
-QUERY="$(command -v gdk-pixbuf-query-loaders 2>/dev/null || true)"
-[ -n "$QUERY" ] || QUERY="$GDK_PIXBUF_PREFIX/bin/gdk-pixbuf-query-loaders"
-if [ -n "$LOADER_DIR" ] && [ -d "$LOADER_DIR" ]; then
-  shopt -s nullglob
-  LOADERS=("$LOADER_DIR"/*.so "$LOADER_DIR"/*.dylib)
-  shopt -u nullglob
-  STAGED_LOADERS=()
-  for loader in "${LOADERS[@]}"; do
+# ── 1) Kumpulkan loader gdk-pixbuf (termasuk SVG dari librsvg) ──────────────
+# Loader SVG Homebrew ada di keg librsvg (opt/librsvg/lib/...), conda di
+# $CONDA_PREFIX/lib/...; keduanya perlu ikut agar ikon SVG lokal tampil.
+LOADER_ORIG=()
+LOADER_STEMS=""
+add_loader_dir() {
+  local dir="$1" loader base stem
+  [ -d "$dir" ] || return 0
+  for loader in "$dir"/*.so "$dir"/*.dylib; do
+    [ -f "$loader" ] || continue
     base="$(basename "$loader")"
-    cp -L "$loader" "$RES/lib/gdk-pixbuf-2.0/2.10.0/loaders/$base"
-    # @executable_path menunjuk ke Contents/MacOS (binary utama) meski loader
-    # dimuat via dlopen, sehingga dependensi loader mengarah ke Contents/libs.
-    dylibbundler -od -b -x "$RES/lib/gdk-pixbuf-2.0/2.10.0/loaders/$base" \
-      -d "$LIBS" -p "@executable_path/../libs/"
-    STAGED_LOADERS+=("$RES/lib/gdk-pixbuf-2.0/2.10.0/loaders/$base")
+    stem="${base%.so}"
+    stem="${stem%.dylib}"
+    case "
+$LOADER_STEMS" in
+      *"
+$stem
+"*) continue ;;
+    esac
+    LOADER_STEMS="${LOADER_STEMS}${stem}
+"
+    LOADER_ORIG+=("$loader")
   done
-  if [ -x "$QUERY" ] && [ "${#STAGED_LOADERS[@]}" -gt 0 ]; then
-    "$QUERY" "${STAGED_LOADERS[@]}" 2>/dev/null | sed "s|$RES|@RESOURCES@|g" > "$RES/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache.in"
-  fi
+}
+for p in $PREFIX_LIST; do
+  for d in "$p"/lib/gdk-pixbuf-2.0/*/loaders; do
+    if [ -d "$d" ]; then add_loader_dir "$d"; fi
+  done
+done
+if [ -d "$BREW_PREFIX/opt" ]; then
+  for d in "$BREW_PREFIX"/opt/*/lib/gdk-pixbuf-2.0/*/loaders; do
+    if [ -d "$d" ]; then add_loader_dir "$d"; fi
+  done
 fi
 
-# ── 3) Fontconfig: aturan alias dari Homebrew; font sistem dipakai saat runtime ──
+STAGED_LOADERS=()
+for loader in "${LOADER_ORIG[@]}"; do
+  base="$(basename "$loader")"
+  cp -L "$loader" "$LOADER_STAGE/$base"
+  STAGED_LOADERS+=("$LOADER_STAGE/$base")
+done
+
+# loaders.cache dibuat dari loader ASLI (sebelum dylibbundler mengubah install
+# name), lalu path-nya ditulis ulang ke @RESOURCES@ agar bisa dipindah folder.
+CACHE_IN="$RES/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache.in"
+if [ "${#LOADER_ORIG[@]}" -eq 0 ]; then
+  echo "Tidak ada loader gdk-pixbuf yang ditemukan" >&2
+  exit 1
+fi
+QUERY="$(find_tool gdk-pixbuf-query-loaders || true)"
+if [ -z "$QUERY" ]; then
+  echo "gdk-pixbuf-query-loaders tidak ditemukan" >&2
+  exit 1
+fi
+CACHE_TMP="$(mktemp)"
+ERR_TMP="$(mktemp)"
+set +e
+DYLD_FALLBACK_LIBRARY_PATH="$DYLD_LIBS" "$QUERY" "${LOADER_ORIG[@]}" > "$CACHE_TMP" 2> "$ERR_TMP"
+query_rc=$?
+set -e
+if ! grep -q '^"' "$CACHE_TMP"; then
+  echo "Gagal membuat loaders.cache (rc=$query_rc):" >&2
+  cat "$ERR_TMP" >&2 || true
+  rm -f "$CACHE_TMP" "$ERR_TMP"
+  exit 1
+fi
+i=0
+while [ "$i" -lt "${#LOADER_ORIG[@]}" ]; do
+  base="$(basename "${LOADER_ORIG[$i]}")"
+  base_re="$(printf '%s' "$base" | sed 's/\./\\./g')"
+  sed -i '' -E "s|\"[^\"]*/${base_re}\"|\"@RESOURCES@/lib/gdk-pixbuf-2.0/2.10.0/loaders/${base}\"|g" "$CACHE_TMP"
+  i=$((i + 1))
+done
+BAD_TMP="$(mktemp)"
+grep '^"' "$CACHE_TMP" | grep -v '^"@RESOURCES@/' > "$BAD_TMP" || true
+if [ -s "$BAD_TMP" ]; then
+  echo "Ada path loader yang gagal ditulis ulang di loaders.cache:" >&2
+  cat "$BAD_TMP" >&2 || true
+  rm -f "$CACHE_TMP" "$ERR_TMP" "$BAD_TMP"
+  exit 1
+fi
+rm -f "$BAD_TMP"
+if ! grep -q '"svg"' "$CACHE_TMP"; then
+  echo "Loader SVG tidak ditemukan di loaders.cache (librsvg tanpa gdk-pixbuf loader?)" >&2
+  cat "$ERR_TMP" >&2 || true
+  rm -f "$CACHE_TMP" "$ERR_TMP"
+  exit 1
+fi
+cp "$CACHE_TMP" "$CACHE_IN"
+rm -f "$CACHE_TMP" "$ERR_TMP"
+
+# ── 2) Bundel semua dylib dalam SATU panggilan dylibbundler ────────────────
+# (-od menghapus isi folder libs di setiap panggilan, jadi semua file harus
+# diproses sekaligus agar libgtk/libglib/dll tidak saling menimpa.)
+DYLIB_ARGS=(-od -b -d "$LIBS" -p "@executable_path/../libs/" -x "$MACOS/muslim-widget-bin")
+for loader in "${STAGED_LOADERS[@]}"; do
+  DYLIB_ARGS+=(-x "$loader")
+done
+if [ "${#SEARCH_ARGS[@]}" -gt 0 ]; then
+  DYLIB_ARGS+=("${SEARCH_ARGS[@]}")
+fi
+DYLD_FALLBACK_LIBRARY_PATH="$DYLD_LIBS" dylibbundler "${DYLIB_ARGS[@]}"
+
+for need in libgtk-4.1.dylib libglib-2.0.0.dylib libgdk_pixbuf-2.0.0.dylib librsvg-2.2.dylib; do
+  if [ ! -f "$LIBS/$need" ]; then
+    echo "Gagal membundel dylib: $need tidak ada di $LIBS" >&2
+    exit 1
+  fi
+done
+
+# ── 3) GSchema GTK4/GLib: salin XML lalu kompilasi ──────────────────────────
+SCHEMA_SRC="$RES/share/glib-2.0/schemas"
+for p in $PREFIX_LIST; do
+  for f in "$p"/share/glib-2.0/schemas/*.gschema.xml; do
+    if [ -f "$f" ]; then cp "$f" "$SCHEMA_SRC/"; fi
+  done
+done
+COMPILE="$(find_tool glib-compile-schemas || true)"
+if [ -z "$COMPILE" ]; then
+  echo "glib-compile-schemas tidak ditemukan" >&2
+  exit 1
+fi
+"$COMPILE" "$SCHEMA_SRC"
+if [ ! -f "$SCHEMA_SRC/gschemas.compiled" ]; then
+  echo "Gagal mengompilasi GSchema" >&2
+  exit 1
+fi
+
+# ── 4) Ikon Adwaita + hicolor index.theme ───────────────────────────────────
+for p in $PREFIX_LIST; do
+  if [ -d "$p/share/icons/Adwaita" ]; then
+    rm -rf "$RES/share/icons/Adwaita"
+    cp -RL "$p/share/icons/Adwaita" "$RES/share/icons/Adwaita"
+    break
+  fi
+done
+if [ ! -d "$RES/share/icons/Adwaita" ]; then
+  echo "Peringatan: ikon Adwaita tidak ditemukan" >&2
+fi
+for p in $PREFIX_LIST; do
+  if [ -f "$p/share/icons/hicolor/index.theme" ]; then
+    mkdir -p "$RES/share/icons/hicolor"
+    cp "$p/share/icons/hicolor/index.theme" "$RES/share/icons/hicolor/index.theme"
+    break
+  fi
+done
+
+# ── 5) Fontconfig: salin conf.d dengan placeholder @RESOURCES@ ──────────────
 FONTCONF_DIR=""
-for cand in "$FONTCONFIG_PREFIX/etc/fonts/conf.d" "$BREW_PREFIX/etc/fonts/conf.d"; do
-  if [ -d "$cand" ]; then FONTCONF_DIR="$cand"; break; fi
+FONTCONF_ROOT=""
+for p in $PREFIX_LIST; do
+  if [ -d "$p/etc/fonts/conf.d" ]; then
+    FONTCONF_DIR="$p/etc/fonts/conf.d"
+    FONTCONF_ROOT="$p"
+    break
+  fi
 done
 if [ -n "$FONTCONF_DIR" ]; then
-  cp -RL "$FONTCONF_DIR" "$RES/etc/fonts/"
-  find "$RES/etc/fonts/conf.d" -type f -name '*.conf' -exec sed -i '' "s|$FONTCONFIG_PREFIX|@RESOURCES@|g" {} +
+  rm -rf "$RES/etc/fonts/conf.d"
+  cp -RL "$FONTCONF_DIR" "$RES/etc/fonts/conf.d"
+  for root in "$FONTCONF_ROOT" "$FONTCONFIG_PREFIX" "$BREW_PREFIX"; do
+    [ -n "$root" ] || continue
+    find "$RES/etc/fonts/conf.d" -type f -name '*.conf' -exec sed -i '' "s|$root|@RESOURCES@|g" {} +
+  done
 fi
 
-# ── 4) Ikon aplikasi (.icns) dari SVG lokal ─────────────────────────────────
+# ── 6) Ikon aplikasi (.icns) dari SVG lokal ─────────────────────────────────
 ICONSET="$(mktemp -d)/AppIcon.iconset"
 mkdir -p "$ICONSET"
 ICON_SRC="$ROOT/assets/icons/subuh.svg"
@@ -91,7 +303,7 @@ if [ -f "$ICON_SRC" ]; then
   rm -rf "$(dirname "$ICONSET")"
 fi
 
-# ── 5) Wrapper executable: set environment resource lalu jalankan binary ───
+# ── 7) Wrapper executable: set environment resource lalu jalankan binary ───
 cat > "$MACOS/muslim-widget" <<'WRAPPER'
 #!/bin/bash
 set -e
@@ -139,7 +351,7 @@ exec "$DIR/MacOS/muslim-widget-bin" "$@"
 WRAPPER
 chmod 755 "$MACOS/muslim-widget"
 
-# ── 6) Info.plist ───────────────────────────────────────────────────────────
+# ── 8) Info.plist ───────────────────────────────────────────────────────────
 cat > "$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -161,7 +373,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-[ -f "$ROOT/LICENSE" ] && cp "$ROOT/LICENSE" "$RES/LICENSE"
+if [ -f "$ROOT/LICENSE" ]; then cp "$ROOT/LICENSE" "$RES/LICENSE"; fi
 
 # Tanda tangani ulang secara ad-hoc (wajib di Apple Silicon setelah dylibbundler
 # mengubah install name Mach-O; juga membuat Gatekeeper tidak mengeluh saat build lokal).
