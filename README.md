@@ -156,7 +156,7 @@ Opsi:
 ## 🧰 Prasyarat Build dari Source
 
 - **Linux**: GTK4 >= 4.14 (`libgtk-4-dev`), `libx11-dev`, `libdbus-1-dev`, `pkg-config`, compiler C, `librsvg2-bin` (opsional, untuk ikon `.ico`/`.icns`), `libnotify-bin`.
-- **Windows**: MSYS2 MINGW64 dengan `mingw-w64-x86_64-gtk4`, `mingw-w64-x86_64-librsvg`, `mingw-w64-x86_64-rust`, `mingw-w64-x86_64-pkgconf`, `zip`, `python`.
+- **Windows**: MSYS2 **UCRT64** dengan `mingw-w64-ucrt-x86_64-gtk4`, `mingw-w64-ucrt-x86_64-librsvg`, `mingw-w64-ucrt-x86_64-rust`, `mingw-w64-ucrt-x86_64-pkgconf`, `mingw-w64-ucrt-x86_64-gcc`, `zip`, `python`.
 - **macOS**: Homebrew `gtk4`, `librsvg`, `dylibbundler`, `pkg-config`, Rust stable.
 - **Rust stable** & Cargo (semua platform).
 - Internet **opsional** — hanya untuk deteksi lokasi IP (ip-api.com) dan sinkronisasi hari libur/Google Calendar.
@@ -171,7 +171,7 @@ cd muslim-widget
 cargo build --release
 cargo test --release      # 50 test lulus (+ 1 uji jaringan opsional)
 
-# Windows (MSYS2 MINGW64)
+# Windows (MSYS2 UCRT64)
 cargo build --release
 cargo test --release
 
@@ -183,7 +183,7 @@ cargo test --release
 
 ```bash
 # Linux: tar.gz berisi binary + ekstensi + ikon
-# Windows (MSYS2 MINGW64): zip portable lengkap dengan DLL GTK4
+# Windows (MSYS2 UCRT64): zip portable lengkap dengan DLL GTK4
 bash packaging/windows/package.sh dist
 
 # macOS: bundel "Muslim Widget.app" + tar.gz

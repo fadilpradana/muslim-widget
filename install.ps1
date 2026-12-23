@@ -85,18 +85,6 @@ try {
         & $setupScript -Root $InstallDir
     }
 
-    # 2) Fontconfig conf.d: arahkan path /mingw64 ke folder instalasi.
-    $confDir = Join-Path $InstallDir "etc\fonts\conf.d"
-    if (Test-Path $confDir) {
-        Get-ChildItem -Path $confDir -Filter "*.conf" | ForEach-Object {
-            $txt = Get-Content -Raw -Path $_.FullName
-            if ($txt -match "/mingw64") {
-                $txt = $txt -replace "/mingw64", $InstallPosix
-                Set-Content -Path $_.FullName -Value $txt -Encoding UTF8
-            }
-        }
-    }
-
     # 3) Shortcut Start Menu (membuka Pengaturan) & Startup (widget otomatis).
     $shell = New-Object -ComObject WScript.Shell
     New-Item -ItemType Directory -Force -Path $StartMenu, $StartupDir | Out-Null

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Paketkan Muslim Widget untuk Windows (dijalankan di shell MSYS2 MINGW64).
+# Paketkan Muslim Widget untuk Windows (dijalankan di shell MSYS2 UCRT64).
 #
 # Pemakaian:
 #   packaging/windows/package.sh [folder-keluaran] [versi]
@@ -12,12 +12,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT_DIR="${1:-$ROOT/dist}"
 VERSION="${2:-0.1.0}"
-MINGW_PREFIX="${MINGW_PREFIX:-/mingw64}"
+MINGW_PREFIX="${MINGW_PREFIX:-/ucrt64}"
 EXE="$ROOT/target/release/muslim-widget.exe"
 STAGE="$OUT_DIR/muslim-widget-windows"
 ZIP="$OUT_DIR/muslim-widget-windows-x86_64.zip"
 
-[ "$(uname -s)" = "MINGW64_NT"* ] || echo "Peringatan: package.sh dirancang untuk MSYS2 MINGW64." >&2
+case "$(uname -s)" in MINGW64_NT*|MINGW32_NT*) ;; *) echo "Peringatan: package.sh dirancang untuk MSYS2 UCRT64." >&2 ;; esac
 [ -f "$EXE" ] || { echo "Binary belum ada: $EXE (jalankan: cargo build --release)" >&2; exit 1; }
 [ -d "$MINGW_PREFIX/bin" ] || { echo "MINGW_PREFIX tidak valid: $MINGW_PREFIX" >&2; exit 1; }
 command -v zip >/dev/null 2>&1 || { echo "Butuh perintah 'zip' (pacman -S zip)" >&2; exit 1; }
@@ -37,7 +37,7 @@ declare -A SEEN=()
 collect_deps() {
   local target="$1" line cand dll base
   while IFS= read -r line; do
-    cand="$(printf '%s\n' "$line" | tr '\\' '/' | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /mingw64\/bin\/.*\.dll$/i) { print $i; exit } }')"
+    cand="$(printf '%s\n' "$line" | tr '\\' '/' | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /(mingw64|ucrt64|clang64)\/bin\/.*\.dll$/i) { print $i; exit } }')"
     [ -n "$cand" ] || continue
     dll="$cand"
     if [ ! -f "$dll" ] && command -v cygpath >/dev/null 2>&1; then

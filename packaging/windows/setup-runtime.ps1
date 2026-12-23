@@ -30,4 +30,16 @@ if (Test-Path $fontsIn) {
     [IO.File]::WriteAllText($fontsOut, $txt, (New-Object Text.UTF8Encoding($false)))
 }
 
+# Arahkan path prefix MSYS2 di conf.d fontconfig ke folder instalasi.
+$confDir = Join-Path $Root "etc\fonts\conf.d"
+if (Test-Path $confDir) {
+    Get-ChildItem -Path $confDir -Filter "*.conf" | ForEach-Object {
+        $txt = [IO.File]::ReadAllText($_.FullName)
+        if ($txt -match "/(ucrt64|mingw64|clang64)") {
+            $txt = $txt -replace "/(ucrt64|mingw64|clang64)", $posix
+            [IO.File]::WriteAllText($_.FullName, $txt, (New-Object Text.UTF8Encoding($false)))
+        }
+    }
+}
+
 [IO.File]::WriteAllText((Join-Path $Root ".mw-home"), $Root, [Text.Encoding]::ASCII)

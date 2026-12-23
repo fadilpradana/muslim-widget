@@ -205,6 +205,7 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(deprecated)] // cocoa 0.26 masih API yang paling ringkas untuk AppKit di sini
 mod imp {
     use super::gtk;
     use cocoa::appkit::{
@@ -283,14 +284,14 @@ mod imp {
 
     pub fn window_size<W: IsA<gtk::Window>>(window: &W) -> Option<(i32, i32)> {
         let w = ns_window(window)?;
-        let frame = unsafe { w.frame() };
+        let frame = unsafe { NSWindow::frame(w) };
         let (ww, hh) = (frame.size.width as i32, frame.size.height as i32);
         (ww > 0 && hh > 0).then_some((ww, hh))
     }
 
     pub fn window_position<W: IsA<gtk::Window>>(window: &W) -> Option<(i32, i32)> {
         let w = ns_window(window)?;
-        let frame = unsafe { w.frame() };
+        let frame = unsafe { NSWindow::frame(w) };
         let h = primary_height();
         let top = h - (frame.origin.y as f64 + frame.size.height as f64);
         Some((frame.origin.x as i32, top.round() as i32))
