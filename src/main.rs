@@ -10,6 +10,7 @@
 //! Semua invokasi berikutnya diteruskan ke proses utama via `HANDLES_COMMAND_LINE`.
 
 mod config;
+mod events;
 mod hijri;
 mod hisab;
 mod icons;
@@ -22,6 +23,7 @@ mod x11;
 
 use chrono::{DateTime, Datelike, Local, Timelike};
 use config::{format_hhmm_sep, Config, LocationMode, WidgetPosition};
+use events::{Event, EventSource, FetchResult};
 use gtk::gio::prelude::*;
 use gtk::prelude::*;
 use gtk::{gio, glib};
@@ -53,6 +55,7 @@ pub struct CalCell {
     pub container: gtk::Box,
     pub greg: gtk::Label,
     pub hijri: gtk::Label,
+    pub dot: gtk::Label,
 }
 
 /// Handle UI widget wallpaper.
@@ -71,6 +74,7 @@ pub struct WidgetUi {
     pub cal_title: gtk::Label,
     pub cal_sub: gtk::Label,
     pub cal_cells: Vec<CalCell>,
+    pub cal_agenda: gtk::Box,
     #[allow(dead_code)]
     pub move_action: gio::SimpleAction,
     #[allow(dead_code)]
@@ -97,6 +101,12 @@ pub struct AppState {
     pub loc_fetching: bool,
     pub last_auto_fetch: i64,
     pub last_status: Option<String>,
+    pub events: Vec<Event>,
+    pub events_status: String,
+    pub events_tx: mpsc::Sender<FetchResult>,
+    pub events_rx: mpsc::Receiver<FetchResult>,
+    pub events_fetching: bool,
+    pub last_events_fetch: i64,
     pub notified: NotifiedStore,
     pub css_provider: gtk::CssProvider,
     // Status drag
@@ -241,7 +251,13 @@ impl AppState {
         // Kalender gabungan Hijriah–Masehi satu bulan (bulan Gregorian berjalan).
         w.cal_box.set_visible(show_calendar);
         if show_calendar {
-            update_calendar(w, self.date, self.cfg.hijri_offset_days);
+            update_calendar(
+                w,
+                self.date,
+                self.cfg.hijri_offset_days,
+                &self.cfg,
+                &self.events,
+            );
         }
 
         if move_mode {
@@ -290,28 +306,14 @@ impl AppState {
         let (x, y) = if let Some((ox, oy)) = self.pos_override {
             (ox, oy)
         } else {
-            let max_x = wa.x + (wa.w - ww).max(0);
-            let max_y = wa.y + (wa.h - wh).max(0);
-            let mx = self.cfg.margin_x.max(0);
-            let my = self.cfg.margin_y.max(0);
-            match self.cfg.position {
-                WidgetPosition::TopRight => (
-                    (wa.x + wa.w - ww - mx).clamp(wa.x, max_x),
-                    (wa.y + my).clamp(wa.y, max_y),
-                ),
-                WidgetPosition::TopLeft => (
-                    (wa.x + mx).clamp(wa.x, max_x),
-                    (wa.y + my).clamp(wa.y, max_y),
-                ),
-                WidgetPosition::BottomRight => (
-                    (wa.x + wa.w - ww - mx).clamp(wa.x, max_x),
-                    (wa.y + wa.h - wh - my).clamp(wa.y, max_y),
-                ),
-                WidgetPosition::BottomLeft => (
-                    (wa.x + mx).clamp(wa.x, max_x),
-                    (wa.y + wa.h - wh - my).clamp(wa.y, max_y),
-                ),
-            }
+            compute_widget_position(
+                self.cfg.position,
+                wa,
+                ww,
+                wh,
+                self.cfg.margin_x.max(0),
+                self.cfg.margin_y.max(0),
+            )
         };
         let _ = x11::move_window(xid, x, y);
     }
@@ -336,6 +338,13 @@ impl AppState {
         } else {
             String::new()
         };
+        let today_key = self.date.format("%Y-%m-%d").to_string();
+        let mut today_events: Vec<String> = active_events(&self.cfg, &self.events)
+            .into_iter()
+            .filter(|e| e.date == today_key)
+            .map(|e| e.title.clone())
+            .collect();
+        today_events.dedup();
         let sf = StatusFile {
             next_name: next_name.to_string(),
             next_time: format_hhmm_sep(self.next.time_hours, sep),
@@ -343,6 +352,7 @@ impl AppState {
             location: self.location.label.clone(),
             hijri_date,
             popup_opacity: self.cfg.popup_opacity,
+            today_events,
             all_times,
         };
         let Ok(json) = serde_json::to_string(&sf) else {
@@ -357,8 +367,59 @@ impl AppState {
     }
 }
 
+/// Hitung koordinat pojok kiri atas widget di dalam workarea untuk posisi preset.
+pub fn compute_widget_position(
+    pos: WidgetPosition,
+    wa: x11::WorkArea,
+    ww: i32,
+    wh: i32,
+    mx: i32,
+    my: i32,
+) -> (i32, i32) {
+    let max_x = wa.x + (wa.w - ww).max(0);
+    let max_y = wa.y + (wa.h - wh).max(0);
+    let left = wa.x + mx;
+    let right = wa.x + wa.w - ww - mx;
+    let top = wa.y + my;
+    let bottom = wa.y + wa.h - wh - my;
+    let mid_x = wa.x + (wa.w - ww) / 2;
+    let mid_y = wa.y + (wa.h - wh) / 2;
+    let (x, y) = match pos {
+        WidgetPosition::TopRight => (right, top),
+        WidgetPosition::TopLeft => (left, top),
+        WidgetPosition::MiddleRight => (right, mid_y),
+        WidgetPosition::Center => (mid_x, mid_y),
+        WidgetPosition::MiddleLeft => (left, mid_y),
+        WidgetPosition::BottomRight => (right, bottom),
+        WidgetPosition::BottomLeft => (left, bottom),
+    };
+    (x.clamp(wa.x, max_x), y.clamp(wa.y, max_y))
+}
+
+/// Event yang aktif ditampilkan sesuai preferensi pengguna.
+pub fn active_events<'a>(cfg: &Config, events: &'a [Event]) -> Vec<&'a Event> {
+    let gcal_on = cfg.gcal_enabled && !cfg.gcal_ics_url.trim().is_empty();
+    events
+        .iter()
+        .filter(|e| match e.source {
+            EventSource::Holiday => cfg.show_holidays,
+            EventSource::Gcal => gcal_on,
+        })
+        .collect()
+}
+
+const SHORT_MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+];
+
 /// Perbarui grid kalender gabungan untuk bulan Gregorian dari `date`.
-fn update_calendar(w: &WidgetUi, date: chrono::NaiveDate, hijri_offset: i32) {
+fn update_calendar(
+    w: &WidgetUi,
+    date: chrono::NaiveDate,
+    hijri_offset: i32,
+    cfg: &Config,
+    events: &[Event],
+) {
     let year = date.year();
     let month = date.month();
     let (title, sub) = hijri::month_span_label(year, month, hijri_offset);
@@ -371,10 +432,19 @@ fn update_calendar(w: &WidgetUi, date: chrono::NaiveDate, hijri_offset: i32) {
     let days = hijri::days_in_month(year, month) as i32;
     let lead = first.weekday().num_days_from_monday() as i32;
 
+    // Peta event aktif per tanggal (YYYY-MM-DD).
+    let visible_events = active_events(cfg, events);
+    let mut by_date: std::collections::HashMap<&str, Vec<&Event>> =
+        std::collections::HashMap::new();
+    for ev in &visible_events {
+        by_date.entry(ev.date.as_str()).or_default().push(*ev);
+    }
+
     for (idx, cell) in w.cal_cells.iter().enumerate() {
         let day_index = idx as i32 - lead;
         if day_index >= 0 && day_index < days {
             let cell_date = first + chrono::Duration::days(day_index as i64);
+            let key = cell_date.format("%Y-%m-%d").to_string();
             let h = hijri::from_gregorian(cell_date, hijri_offset);
             cell.greg.set_label(&format!("{}", day_index + 1));
             cell.hijri.set_label(&format!("{}", h.day));
@@ -383,10 +453,75 @@ fn update_calendar(w: &WidgetUi, date: chrono::NaiveDate, hijri_offset: i32) {
             } else {
                 cell.container.remove_css_class("cal-today");
             }
+            cell.dot.remove_css_class("cal-dot-holiday");
+            cell.dot.remove_css_class("cal-dot-event");
+            if let Some(evs) = by_date.get(key.as_str()) {
+                cell.dot.set_label("●");
+                let has_gcal = evs.iter().any(|e| e.source == EventSource::Gcal);
+                if has_gcal {
+                    cell.dot.add_css_class("cal-dot-event");
+                } else {
+                    cell.dot.add_css_class("cal-dot-holiday");
+                }
+                let tip: Vec<String> = evs
+                    .iter()
+                    .take(6)
+                    .map(|e| e.title.clone())
+                    .collect();
+                cell.container.set_tooltip_text(Some(&tip.join(" · ")));
+            } else {
+                cell.dot.set_label(" ");
+                cell.container.set_tooltip_text(None);
+            }
             cell.container.set_visible(true);
         } else {
             cell.container.remove_css_class("cal-today");
+            cell.dot.set_label(" ");
+            cell.container.set_tooltip_text(None);
             cell.container.set_visible(false);
+        }
+    }
+
+    // Agenda: event & hari libur mulai hari ini s.d. akhir bulan tampilan.
+    if let Some(child) = w.cal_agenda.first_child() {
+        let mut c = Some(child);
+        while let Some(node) = c {
+            let next = node.next_sibling();
+            w.cal_agenda.remove(&node);
+            c = next;
+        }
+    }
+    w.cal_agenda.set_visible(cfg.show_agenda);
+    if cfg.show_agenda {
+        let month_end = chrono::NaiveDate::from_ymd_opt(year, month, days as u32)
+            .unwrap_or(date);
+        let mut upcoming: Vec<&Event> = visible_events
+            .iter()
+            .filter_map(|e| e.date_naive().map(|d| (d, *e)))
+            .filter(|(d, _)| *d >= date && *d <= month_end)
+            .map(|(_, e)| e)
+            .collect();
+        upcoming.sort_by(|a, b| a.date.cmp(&b.date).then(a.title.cmp(&b.title)));
+        upcoming.dedup_by(|a, b| a.date == b.date && a.title == b.title);
+        for ev in upcoming.into_iter().take(5) {
+            let Some(d) = ev.date_naive() else {
+                continue;
+            };
+            let label = gtk::Label::new(Some(&format!(
+                "{} {} · {}",
+                d.day(),
+                SHORT_MONTHS[(d.month().clamp(1, 12) - 1) as usize],
+                ev.title
+            )));
+            label.add_css_class("cal-agenda-item");
+            if ev.source == EventSource::Holiday {
+                label.add_css_class("cal-agenda-holiday");
+            }
+            label.set_halign(gtk::Align::Start);
+            label.set_xalign(0.0);
+            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            label.set_tooltip_text(Some(&ev.title));
+            w.cal_agenda.append(&label);
         }
     }
 }
@@ -529,8 +664,12 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
         let hij = gtk::Label::new(Some(""));
         hij.add_css_class("cal-hijri");
         hij.set_halign(gtk::Align::Center);
+        let dot = gtk::Label::new(Some(" "));
+        dot.add_css_class("cal-dot");
+        dot.set_halign(gtk::Align::Center);
         cell.append(&greg);
         cell.append(&hij);
+        cell.append(&dot);
         let col = (idx % 7) as i32;
         let row = (idx / 7 + 1) as i32;
         cal_grid.attach(&cell, col, row, 1, 1);
@@ -538,9 +677,13 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
             container: cell,
             greg,
             hijri: hij,
+            dot,
         });
     }
     cal_box.append(&cal_grid);
+    let cal_agenda = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    cal_agenda.add_css_class("cal-agenda");
+    cal_box.append(&cal_agenda);
     card.append(&cal_box);
 
     // ── Menu klik kanan ──────────────────────────────────────────
@@ -720,10 +863,11 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
     }
     card.add_controller(drag);
 
-    // ── Simpan UI ke state, tampilkan (bila diaktifkan), lalu X11 ──
-    if shared.borrow().cfg.show_widget {
-        window.present();
-    }
+    // ── Simpan UI ke state, tampilkan, lalu jadwalkan operasi X11 ──
+    // Selalu present() agar GtkApplication tetap hidup; refresh_ui segera
+    // menyembunyikan kembali bila cfg.show_widget = false (sebelum frame
+    // pertama digambar, jadi tidak berkedip).
+    window.present();
     {
         let mut st = shared.borrow_mut();
         st.widget = Some(WidgetUi {
@@ -741,6 +885,7 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
             cal_title,
             cal_sub,
             cal_cells,
+            cal_agenda,
             move_action,
             popover,
         });
@@ -820,6 +965,40 @@ pub fn spawn_location_fetch(shared: &Rc<RefCell<AppState>>, force: bool) {
     });
 }
 
+/// Jalankan sinkronisasi hari libur & Google Calendar di thread terpisah.
+pub fn spawn_events_fetch(shared: &Rc<RefCell<AppState>>, force: bool) {
+    let (show_holidays, gcal_enabled, gcal_url, tx) = {
+        let mut st = shared.borrow_mut();
+        let gcal_on = st.cfg.gcal_enabled && !st.cfg.gcal_ics_url.trim().is_empty();
+        if st.events_fetching {
+            return;
+        }
+        if !force && !st.cfg.show_holidays && !gcal_on {
+            return;
+        }
+        st.events_fetching = true;
+        (
+            st.cfg.show_holidays,
+            gcal_on,
+            st.cfg.gcal_ics_url.clone(),
+            st.events_tx.clone(),
+        )
+    };
+    std::thread::spawn(move || {
+        let res = events::fetch_all(show_holidays, gcal_enabled, &gcal_url);
+        let _ = tx.send(res);
+    });
+}
+
+/// Format waktu sinkron untuk label status.
+fn format_sync_time(ts: i64) -> String {
+    use chrono::TimeZone;
+    match Local.timestamp_opt(ts, 0).single() {
+        Some(dt) => dt.format("%d/%m %H:%M").to_string(),
+        None => "-".to_string(),
+    }
+}
+
 /// Terapkan perubahan konfigurasi dari Pengaturan: sanitasi, simpan, hitung
 /// ulang jadwal, live preview di widget, tulis status, dan reposisi bila perlu.
 pub fn commit_settings(
@@ -858,6 +1037,7 @@ pub fn commit_settings(
 fn on_tick(shared: &Rc<RefCell<AppState>>) {
     let now = Local::now();
     let mut need_spawn_auto = false;
+    let mut need_spawn_events = false;
 
     {
         let mut st = shared.borrow_mut();
@@ -872,6 +1052,75 @@ fn on_tick(shared: &Rc<RefCell<AppState>>) {
         let mut structural = got_location;
         if got_location {
             st.recompute();
+        }
+
+        // 1b) Hasil sinkronisasi hari libur / Google Calendar.
+        let mut got_events = false;
+        while let Ok(res) = st.events_rx.try_recv() {
+            st.events_fetching = false;
+            got_events = true;
+            let mut holidays: Vec<Event> = st
+                .events
+                .iter()
+                .filter(|e| e.source == EventSource::Holiday)
+                .cloned()
+                .collect();
+            let gcal_on = st.cfg.gcal_enabled && !st.cfg.gcal_ics_url.trim().is_empty();
+            let mut gcal: Vec<Event> = if gcal_on {
+                st.events
+                    .iter()
+                    .filter(|e| e.source == EventSource::Gcal)
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let mut errors: Vec<String> = Vec::new();
+            if let Some(hr) = res.holiday {
+                match hr {
+                    Ok(v) => holidays = v,
+                    Err(e) => errors.push(format!("Hari libur: {e}")),
+                }
+            }
+            if let Some(gr) = res.gcal {
+                match gr {
+                    Ok(v) => gcal = v,
+                    Err(e) => errors.push(format!("Google Calendar: {e}")),
+                }
+            }
+            holidays.extend(gcal);
+            holidays.sort_by(|a, b| a.date.cmp(&b.date).then(a.title.cmp(&b.title)));
+            let holiday_count = holidays
+                .iter()
+                .filter(|e| e.source == EventSource::Holiday)
+                .count();
+            let gcal_count = holidays
+                .iter()
+                .filter(|e| e.source == EventSource::Gcal)
+                .count();
+            st.events = holidays;
+            st.last_events_fetch = res.fetched_at;
+            events::save_cache(res.fetched_at, &st.events);
+            let note = if errors.is_empty() {
+                format!(
+                    "Tersinkron {} · {} hari libur · {} event Gmail",
+                    format_sync_time(res.fetched_at),
+                    holiday_count,
+                    gcal_count
+                )
+            } else {
+                format!(
+                    "{} (data terakhir tetap dipakai)",
+                    errors.join(" · ")
+                )
+            };
+            st.events_status = note.clone();
+            if let Some(su) = &st.settings_ui {
+                su.events_note.set_label(&note);
+            }
+        }
+        if got_events {
+            structural = true;
         }
 
         // 2) Pergantian hari.
@@ -929,10 +1178,22 @@ fn on_tick(shared: &Rc<RefCell<AppState>>) {
         {
             need_spawn_auto = true;
         }
+
+        // 8) Auto-refresh hari libur / Google Calendar tiap 6 jam.
+        let gcal_on = st.cfg.gcal_enabled && !st.cfg.gcal_ics_url.trim().is_empty();
+        if (st.cfg.show_holidays || gcal_on)
+            && !st.events_fetching
+            && now.timestamp() - st.last_events_fetch >= 6 * 3600
+        {
+            need_spawn_events = true;
+        }
     }
 
     if need_spawn_auto {
         spawn_location_fetch(shared, false);
+    }
+    if need_spawn_events {
+        spawn_events_fetch(shared, false);
     }
 }
 
@@ -948,9 +1209,21 @@ fn ensure_state(
     let cfg = Config::load();
     let auto_location = location::cached_or_fallback();
     let (loc_tx, loc_rx) = mpsc::channel();
+    let (events_tx, events_rx) = mpsc::channel();
     let now = Local::now();
     let today = now.date_naive().format("%Y-%m-%d").to_string();
     let notified = NotifiedStore::load_for(&today);
+    let (cached_events, events_fetched_at) = events::load_cache();
+    let events = if cached_events.is_empty() {
+        events::bundled_holidays()
+    } else {
+        cached_events
+    };
+    let events_status = if events_fetched_at > 0 {
+        "Memuat cache kalender…".to_string()
+    } else {
+        "Hari libur bawaan (offline)".to_string()
+    };
 
     let css_provider = gtk::CssProvider::new();
     if let Some(display) = gtk::gdk::Display::default() {
@@ -1006,6 +1279,12 @@ fn ensure_state(
         loc_fetching: false,
         last_auto_fetch: now.timestamp(),
         last_status: None,
+        events,
+        events_status,
+        events_tx,
+        events_rx,
+        events_fetching: false,
+        last_events_fetch: events_fetched_at,
         notified,
         css_provider,
         drag_origin: None,
@@ -1027,6 +1306,16 @@ fn ensure_state(
     // Fetch lokasi otomatis (pakai cache bila masih segar) di background.
     if shared.borrow().cfg.location_mode == LocationMode::Auto {
         spawn_location_fetch(&shared, false);
+    }
+
+    // Sinkronkan hari libur / Google Calendar di background (tanpa blokir UI).
+    {
+        let st = shared.borrow();
+        let gcal_on = st.cfg.gcal_enabled && !st.cfg.gcal_ics_url.trim().is_empty();
+        if st.cfg.show_holidays || gcal_on {
+            drop(st);
+            spawn_events_fetch(&shared, false);
+        }
     }
 
     let shared_tick = shared.clone();
@@ -1125,4 +1414,50 @@ fn main() -> glib::ExitCode {
     }
 
     app.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn widget_positions_cover_all_seven_presets() {
+        let wa = x11::WorkArea {
+            x: 0,
+            y: 30,
+            w: 1920,
+            h: 1050,
+        };
+        let (ww, wh) = (304, 708);
+        let cases = [
+            (WidgetPosition::TopRight, (1592, 54)),
+            (WidgetPosition::TopLeft, (24, 54)),
+            (WidgetPosition::MiddleRight, (1592, 30 + (1050 - 708) / 2)),
+            (WidgetPosition::Center, ((1920 - 304) / 2, 30 + (1050 - 708) / 2)),
+            (WidgetPosition::MiddleLeft, (24, 30 + (1050 - 708) / 2)),
+            (WidgetPosition::BottomRight, (1592, 30 + 1050 - 708 - 24)),
+            (WidgetPosition::BottomLeft, (24, 30 + 1050 - 708 - 24)),
+        ];
+        for (pos, expected) in cases {
+            assert_eq!(
+                compute_widget_position(pos, wa, ww, wh, 24, 24),
+                expected,
+                "posisi {pos:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn widget_positions_never_negative_when_window_larger_than_workarea() {
+        let wa = x11::WorkArea {
+            x: 0,
+            y: 30,
+            w: 300,
+            h: 400,
+        };
+        assert_eq!(
+            compute_widget_position(WidgetPosition::Center, wa, 320, 440, 24, 24),
+            (0, 30)
+        );
+    }
 }

@@ -69,19 +69,33 @@ impl LocationMode {
 pub enum WidgetPosition {
     TopRight,
     TopLeft,
+    MiddleRight,
+    Center,
+    MiddleLeft,
     BottomRight,
     BottomLeft,
 }
 
 impl WidgetPosition {
-    pub const LABELS: [&'static str; 4] = ["Kanan Atas", "Kiri Atas", "Kanan Bawah", "Kiri Bawah"];
+    pub const LABELS: [&'static str; 7] = [
+        "Kanan Atas",
+        "Kiri Atas",
+        "Kanan Tengah",
+        "Tengah",
+        "Kiri Tengah",
+        "Kanan Bawah",
+        "Kiri Bawah",
+    ];
 
     pub fn index(self) -> u32 {
         match self {
             WidgetPosition::TopRight => 0,
             WidgetPosition::TopLeft => 1,
-            WidgetPosition::BottomRight => 2,
-            WidgetPosition::BottomLeft => 3,
+            WidgetPosition::MiddleRight => 2,
+            WidgetPosition::Center => 3,
+            WidgetPosition::MiddleLeft => 4,
+            WidgetPosition::BottomRight => 5,
+            WidgetPosition::BottomLeft => 6,
         }
     }
 
@@ -89,8 +103,11 @@ impl WidgetPosition {
         match i {
             0 => WidgetPosition::TopRight,
             1 => WidgetPosition::TopLeft,
-            2 => WidgetPosition::BottomRight,
-            3 => WidgetPosition::BottomLeft,
+            2 => WidgetPosition::MiddleRight,
+            3 => WidgetPosition::Center,
+            4 => WidgetPosition::MiddleLeft,
+            5 => WidgetPosition::BottomRight,
+            6 => WidgetPosition::BottomLeft,
             _ => WidgetPosition::TopRight,
         }
     }
@@ -237,6 +254,16 @@ pub struct Config {
     pub location_mode: LocationMode,
     pub manual_location: ManualLocation,
 
+    // ── Kalender, hari libur & Google Calendar (Gmail) ──────────
+    /// Tampilkan hari libur nasional Indonesia di kalender widget.
+    pub show_holidays: bool,
+    /// Tampilkan daftar agenda (hari libur + event) di bawah kalender.
+    pub show_agenda: bool,
+    /// Aktifkan sinkronisasi event dari Google Calendar/Gmail (URL iCal/ICS).
+    pub gcal_enabled: bool,
+    /// URL rahasia iCal Google Calendar (atau URL ICS publik).
+    pub gcal_ics_url: String,
+
     // ── Notifikasi ──────────────────────────────────────────────
     pub notify_before_enabled: bool,
     pub notify_before_minutes: i64,
@@ -288,6 +315,11 @@ impl Default for Config {
             isya_angle: -18.0,
             location_mode: LocationMode::Auto,
             manual_location: ManualLocation::default(),
+
+            show_holidays: true,
+            show_agenda: true,
+            gcal_enabled: false,
+            gcal_ics_url: String::new(),
 
             notify_before_enabled: true,
             notify_before_minutes: 10,
@@ -413,6 +445,10 @@ impl Config {
         self.manual_location.lon = self.manual_location.lon.clamp(-180.0, 180.0);
         self.manual_location.elevation_m = self.manual_location.elevation_m.clamp(-500.0, 5000.0);
 
+        self.gcal_ics_url = self.gcal_ics_url.trim().to_string();
+        if self.gcal_ics_url.len() > 2048 {
+            self.gcal_ics_url.truncate(2048);
+        }
         self.notify_before_minutes = self.notify_before_minutes.clamp(1, 120);
 
         if !self.opacity.is_finite() {
@@ -498,6 +534,8 @@ mod tests {
         assert!(c.show_imsak && c.show_terbit && c.show_syuruq);
         assert!(c.show_widget);
         assert!(c.show_title && c.show_hijri && c.show_calendar && c.show_countdown);
+        assert!(c.show_holidays && c.show_agenda);
+        assert!(!c.gcal_enabled && c.gcal_ics_url.is_empty());
         assert_eq!(c.hijri_offset_days, 0);
         assert_eq!(c.popup_opacity, 0.92);
         assert!(c.widget_x.is_none() && c.widget_y.is_none());
@@ -512,6 +550,8 @@ mod tests {
         assert_eq!(c.accent_color, "#38bdf8");
         assert_eq!(c.ashar_method, AsharMethod::Syafii);
         assert!(c.show_title && c.show_hijri && c.show_calendar && c.show_countdown);
+        assert!(c.show_holidays && c.show_agenda);
+        assert!(!c.gcal_enabled && c.gcal_ics_url.is_empty());
         assert_eq!(c.popup_opacity, 0.92);
     }
 
@@ -562,7 +602,7 @@ mod tests {
             assert_eq!(LocationMode::from_index(i).index(), i);
             assert_eq!(TimeSeparator::from_index(i).index(), i);
         }
-        for i in 0..4 {
+        for i in 0..7 {
             assert_eq!(WidgetPosition::from_index(i).index(), i);
         }
     }

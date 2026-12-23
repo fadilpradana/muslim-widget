@@ -49,6 +49,8 @@ function readStatus() {
             data.all_times = [];
         if (typeof data.hijri_date !== 'string')
             data.hijri_date = '';
+        if (!Array.isArray(data.today_events))
+            data.today_events = [];
         if (typeof data.popup_opacity !== 'number' || !Number.isFinite(data.popup_opacity))
             data.popup_opacity = 0.92;
         data.popup_opacity = Math.max(0, Math.min(1, data.popup_opacity));
@@ -244,6 +246,13 @@ class MuslimIndicator extends PanelMenu.Button {
         });
         headerBox.add_child(locLabel);
         headerBox.add_child(cdLabel);
+        if (status.today_events.length > 0) {
+            const evLabel = new St.Label({
+                text: `• ${status.today_events.slice(0, 3).join(' · ')}`,
+                style_class: 'mw-popup-event',
+            });
+            headerBox.add_child(evLabel);
+        }
         header.add_child(headerBox);
         this.menu.addMenuItem(header);
 

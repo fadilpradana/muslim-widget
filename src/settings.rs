@@ -8,7 +8,7 @@
 
 use crate::config::{AsharMethod, LocationMode, TimeSeparator, WidgetPosition};
 use crate::theme;
-use crate::{commit_settings, spawn_location_fetch, AppState, SettingsChange};
+use crate::{commit_settings, spawn_events_fetch, spawn_location_fetch, AppState, SettingsChange};
 use gtk::gio::prelude::*;
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -60,6 +60,11 @@ pub struct SettingsUi {
     show_hijri: gtk::Switch,
     show_calendar: gtk::Switch,
     show_countdown: gtk::Switch,
+    show_holidays: gtk::Switch,
+    show_agenda: gtk::Switch,
+    gcal_enabled: gtk::Switch,
+    gcal_url: gtk::Entry,
+    pub events_note: gtk::Label,
     hijri_offset: gtk::SpinButton,
     show_imsak: gtk::Switch,
     show_terbit: gtk::Switch,
@@ -96,9 +101,13 @@ fn apply(
 /// Sinkronkan semua kontrol dari config terkini (dipakai saat membuka ulang
 /// jendela dan setelah tombol Reset).
 pub fn sync_all(shared: &Rc<RefCell<AppState>>, ui: &SettingsUi) {
-    let (cfg, auto_label) = {
+    let (cfg, auto_label, events_note_text) = {
         let st = shared.borrow();
-        (st.cfg.clone(), st.auto_location.label.clone())
+        (
+            st.cfg.clone(),
+            st.auto_location.label.clone(),
+            st.events_status.clone(),
+        )
     };
 
     ui.syncing.set(true);
@@ -108,6 +117,11 @@ pub fn sync_all(shared: &Rc<RefCell<AppState>>, ui: &SettingsUi) {
     ui.show_hijri.set_active(cfg.show_hijri);
     ui.show_calendar.set_active(cfg.show_calendar);
     ui.show_countdown.set_active(cfg.show_countdown);
+    ui.show_holidays.set_active(cfg.show_holidays);
+    ui.show_agenda.set_active(cfg.show_agenda);
+    ui.gcal_enabled.set_active(cfg.gcal_enabled);
+    ui.gcal_url.set_text(&cfg.gcal_ics_url);
+    ui.events_note.set_label(&events_note_text);
     ui.hijri_offset.set_value(cfg.hijri_offset_days as f64);
     ui.show_imsak.set_active(cfg.show_imsak);
     ui.show_terbit.set_active(cfg.show_terbit);
@@ -876,7 +890,165 @@ fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<
     }
 
     // ══════════════════════════════════════════════════════════════
-    // TAB 5 — TAMPILAN
+    // TAB 5 — KALENDER: HARI LIBUR & GOOGLE CALENDAR (GMAIL)
+    // ══════════════════════════════════════════════════════════════
+    let show_holidays;
+    let show_agenda;
+    let gcal_enabled;
+    let gcal_url;
+    let events_note;
+    let (tab_kalender, root_kalender) = make_tab("Kalender");
+    {
+        let (sec, body) = section(
+            "Hari Libur & Kalender Google (Gmail)",
+            "Hari libur nasional Indonesia diambil dari kalender publik Google “Hari libur di Indonesia” (tersedia juga cadangan offline 2025–2027). Event lain bisa dihubungkan ke Google Calendar/Gmail lewat URL iCal.",
+        );
+
+        show_holidays = make_switch(cfg.show_holidays);
+        body.append(&field_row(
+            "Tampilkan hari libur nasional Indonesia",
+            &show_holidays,
+        ));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            show_holidays.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.show_holidays = on;
+                });
+                if on {
+                    spawn_events_fetch(&shared, true);
+                }
+            });
+        }
+        body.append(&small_label(
+            "Hari libur ditandai titik kuning di kalender dan muncul di daftar agenda di bawah kalender.",
+            "hint",
+        ));
+
+        show_agenda = make_switch(cfg.show_agenda);
+        body.append(&field_row(
+            "Tampilkan daftar agenda di bawah kalender",
+            &show_agenda,
+        ));
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            show_agenda.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.show_agenda = on;
+                });
+            });
+        }
+        body.append(&small_label(
+            "Agenda menampilkan maksimal 5 hari libur/event terdekat mulai hari ini sampai akhir bulan berjalan.",
+            "hint",
+        ));
+
+        let url_label = small_label("URL iCal/ICS Google Calendar (Gmail)", "field-label");
+        body.append(&url_label);
+        gcal_url = gtk::Entry::new();
+        gcal_url.set_placeholder_text(Some(
+            "https://calendar.google.com/calendar/ical/.../private-.../basic.ics",
+        ));
+        gcal_url.set_text(&cfg.gcal_ics_url);
+        gcal_url.set_width_chars(46);
+        gcal_url.set_max_length(2048);
+        gcal_url.set_hexpand(true);
+        body.append(&gcal_url);
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            gcal_url.connect_changed(move |e| {
+                let text = e.text().to_string();
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.gcal_ics_url = text;
+                });
+            });
+        }
+
+        gcal_enabled = make_switch(cfg.gcal_enabled);
+        body.append(&field_row(
+            "Sinkronkan Google Calendar (Gmail)",
+            &gcal_enabled,
+        ));
+
+        events_note = small_label(
+            &shared.borrow().events_status,
+            "hint",
+        );
+        body.append(&events_note);
+
+        let sync_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let sync_btn = gtk::Button::with_label("Sinkronkan Sekarang");
+        sync_btn.add_css_class("accent-button");
+        sync_row.append(&sync_btn);
+        body.append(&sync_row);
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            let entry = gcal_url.clone();
+            let note = events_note.clone();
+            sync_btn.connect_clicked(move |_| {
+                if syncing.get() {
+                    return;
+                }
+                let url = entry.text().to_string();
+                commit_settings(&shared, SettingsChange::NONE, |st| {
+                    st.cfg.gcal_ics_url = url;
+                });
+                let st = shared.borrow();
+                let gcal_on = st.cfg.gcal_enabled && !st.cfg.gcal_ics_url.trim().is_empty();
+                if st.cfg.show_holidays || gcal_on {
+                    drop(st);
+                    note.set_label("Menyinkronkan hari libur & Google Calendar di latar…");
+                    spawn_events_fetch(&shared, true);
+                } else {
+                    drop(st);
+                    note.set_label(
+                        "Aktifkan “Tampilkan hari libur” atau “Sinkronkan Google Calendar” terlebih dahulu.",
+                    );
+                }
+            });
+        }
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            let entry = gcal_url.clone();
+            let note = events_note.clone();
+            gcal_enabled.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.gcal_enabled = on;
+                });
+                if on {
+                    if entry.text().trim().is_empty() {
+                        note.set_label(
+                            "Tempel URL iCal/ICS Google Calendar terlebih dahulu, lalu klik Sinkronkan Sekarang.",
+                        );
+                    } else {
+                        note.set_label("Menyinkronkan Google Calendar di latar…");
+                        spawn_events_fetch(&shared, true);
+                    }
+                }
+            });
+        }
+
+        body.append(&small_label(
+            "Cara menghubungkan Gmail/Google Calendar: buka calendar.google.com → ikon gerigi “Setelan” → pilih kalender Anda di panel kiri → bagian “Integrasikan kalender” → salin “Alamat rahasia dalam format iCal” → tempel di kolom URL di atas → aktifkan “Sinkronkan Google Calendar (Gmail)” → klik Sinkronkan Sekarang. URL webcal:// dan ICS publik juga didukung.",
+            "hint",
+        ));
+        body.append(&small_label(
+            "Event Gmail ditandai titik biru di kalender; hari libur ditandai titik kuning. Semua data di-cache ke ~/.cache/muslim_widget_events.json dan disinkronkan ulang otomatis tiap 6 jam.",
+            "hint",
+        ));
+        root_kalender.append(&sec);
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // TAB 6 — TAMPILAN
     // ══════════════════════════════════════════════════════════════
     let opacity;
     let opacity_val;
@@ -1129,7 +1301,7 @@ fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<
             });
         }
         body.append(&small_label(
-            "Margin dihitung dari area kerja (di luar top bar/dock). Mengubah sudut/margin mereset posisi hasil geser manual. Widget bisa digeser dengan Alt + drag atau mengaktifkan Mode Geser dari menu klik kanan widget.",
+            "Pilihan posisi: Kanan Atas, Kiri Atas, Kanan Tengah, Tengah, Kiri Tengah, Kanan Bawah, Kiri Bawah. Margin dihitung dari area kerja (di luar top bar/dock). Mengubah posisi/margin mereset posisi hasil geser manual. Widget bisa digeser dengan Alt + drag atau Mode Geser dari menu klik kanan.",
             "hint",
         ));
 
@@ -1161,6 +1333,7 @@ fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<
     notebook.append_page(&tab_hisab, Some(&gtk::Label::new(Some("Hisab"))));
     notebook.append_page(&tab_lokasi, Some(&gtk::Label::new(Some("Lokasi"))));
     notebook.append_page(&tab_notif, Some(&gtk::Label::new(Some("Notifikasi"))));
+    notebook.append_page(&tab_kalender, Some(&gtk::Label::new(Some("Kalender"))));
     notebook.append_page(&tab_tampilan, Some(&gtk::Label::new(Some("Tampilan"))));
     notebook.append_page(&tab_posisi, Some(&gtk::Label::new(Some("Posisi Widget"))));
     notebook.set_current_page(Some(0));
@@ -1204,6 +1377,11 @@ fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<
         show_hijri,
         show_calendar,
         show_countdown,
+        show_holidays,
+        show_agenda,
+        gcal_enabled,
+        gcal_url,
+        events_note,
         hijri_offset,
         show_imsak,
         show_terbit,

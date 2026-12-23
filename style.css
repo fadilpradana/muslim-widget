@@ -264,3 +264,33 @@ notebook tab {
   color: @ACCENT@;
   font-weight: 800;
 }
+
+
+.cal-dot {
+  font-size: 6px;
+  min-height: 7px;
+  color: #fbbf24;
+}
+
+.cal-dot-holiday {
+  color: #fbbf24;
+}
+
+.cal-dot-event {
+  color: #38bdf8;
+}
+
+.cal-agenda {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed @BORDER@;
+}
+
+.cal-agenda-item {
+  font-size: 10.5px;
+  color: @TEXT_SOFT@;
+}
+
+.cal-agenda-holiday {
+  color: #fbbf24;
+}

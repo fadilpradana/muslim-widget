@@ -28,6 +28,9 @@ pub struct StatusFile {
     pub hijri_date: String,
     /// Opasitas panel dropdown top bar (0.0–1.0).
     pub popup_opacity: f64,
+    /// Hari libur / event hari ini (untuk dropdown top bar).
+    #[serde(default)]
+    pub today_events: Vec<String>,
     pub all_times: Vec<StatusRow>,
 }
 
@@ -80,6 +83,7 @@ mod tests {
             location: "Palembang, Sumatera Selatan".to_string(),
             hijri_date: "12 Rajab 1448 H".to_string(),
             popup_opacity: 0.92,
+            today_events: vec!["Hari Raya Natal".to_string()],
             all_times: vec![StatusRow {
                 name: "Maghrib".to_string(),
                 time: "18.11".to_string(),
@@ -94,6 +98,7 @@ mod tests {
         assert_eq!(v["location"], "Palembang, Sumatera Selatan");
         assert_eq!(v["hijri_date"], "12 Rajab 1448 H");
         assert_eq!(v["popup_opacity"], 0.92);
+        assert_eq!(v["today_events"][0], "Hari Raya Natal");
         assert_eq!(v["all_times"][0]["name"], "Maghrib");
         assert_eq!(v["all_times"][0]["is_next"], true);
         assert_eq!(v["all_times"][0]["wajib"], true);
