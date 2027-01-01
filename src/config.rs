@@ -305,6 +305,12 @@ pub struct Config {
     pub show_imsak: bool,
     pub show_terbit: bool,
     pub show_syuruq: bool,
+
+    // ── Update ──────────────────────────────────────────────────
+    /// Periksa rilis baru di GitHub secara berkala & kirim notifikasi.
+    pub check_updates: bool,
+    /// Unduh & pasang update secara otomatis saat versi baru tersedia.
+    pub auto_update: bool,
 }
 
 impl Default for Config {
@@ -350,6 +356,9 @@ impl Default for Config {
             show_imsak: true,
             show_terbit: true,
             show_syuruq: true,
+
+            check_updates: true,
+            auto_update: false,
         }
     }
 }
@@ -486,6 +495,9 @@ impl Config {
                 self.widget_x = None;
                 self.widget_y = None;
             }
+        }
+        if !self.check_updates {
+            self.auto_update = false;
         }
     }
 

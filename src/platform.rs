@@ -72,9 +72,16 @@ mod imp {
     use super::gtk;
     use gtk::glib::translate::ToGlibPtr;
     use gtk::prelude::*;
+    use std::cell::Cell;
     use std::ffi::c_void;
-    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+    use windows_sys::core::GUID;
+    use windows_sys::Win32::Foundation::{HWND, POINT, RECT, RPC_E_CHANGED_MODE};
+    use windows_sys::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+        COINIT_DISABLE_OLE1DDE,
+    };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
+    use windows_sys::Win32::UI::Shell::TaskbarList;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetCursorPos, GetWindowLongW, GetWindowRect, SetWindowLongW, SetWindowPos,
         SystemParametersInfoW, GWL_EXSTYLE, HWND_BOTTOM, SPI_GETWORKAREA, SWP_FRAMECHANGED,
@@ -104,6 +111,75 @@ mod imp {
             None
         } else {
             Some(handle as HWND)
+        }
+    }
+
+    // ITaskbarList: COM interface untuk mencabut tombol taskbar milik HWND
+    // tertentu. GTK4 Win32 secara eksplisit menghapus WS_EX_TOOLWINDOW pada
+    // setiap `_gdk_win32_surface_update_style_bits`, sehingga sekadar
+    // menandai tool-window tidak cukup; DeleteTab memastikan tombol taskbar
+    // yang sudah terlanjur dibuat langsung hilang.
+    const IID_ITASKBARLIST: GUID = GUID::from_u128(0x56fdf342_fd6d_11d0_958a_006097c9a090);
+
+    #[repr(C)]
+    struct ITaskbarListVtbl {
+        QueryInterface:
+            unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32,
+        AddRef: unsafe extern "system" fn(*mut c_void) -> u32,
+        Release: unsafe extern "system" fn(*mut c_void) -> u32,
+        HrInit: unsafe extern "system" fn(*mut c_void) -> i32,
+        AddTab: unsafe extern "system" fn(*mut c_void, HWND) -> i32,
+        DeleteTab: unsafe extern "system" fn(*mut c_void, HWND) -> i32,
+        ActivateTab: unsafe extern "system" fn(*mut c_void, HWND) -> i32,
+        SetActiveAlt: unsafe extern "system" fn(*mut c_void, HWND) -> i32,
+    }
+
+    thread_local! {
+        static TASKBAR_LIST: Cell<*mut c_void> = const { Cell::new(std::ptr::null_mut()) };
+    }
+
+    fn taskbar_list() -> Option<*mut c_void> {
+        TASKBAR_LIST.with(|slot| {
+            let existing = slot.get();
+            if !existing.is_null() {
+                return Some(existing);
+            }
+            unsafe {
+                let hr = CoInitializeEx(
+                    std::ptr::null(),
+                    (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+                );
+                if hr < 0 && hr != RPC_E_CHANGED_MODE {
+                    return None;
+                }
+                let mut ptr: *mut c_void = std::ptr::null_mut();
+                let hr = CoCreateInstance(
+                    &TaskbarList,
+                    std::ptr::null_mut(),
+                    CLSCTX_INPROC_SERVER,
+                    &IID_ITASKBARLIST,
+                    &mut ptr,
+                );
+                if hr < 0 || ptr.is_null() {
+                    return None;
+                }
+                let vtbl = *(ptr as *mut *const ITaskbarListVtbl);
+                if ((*vtbl).HrInit)(ptr) < 0 {
+                    ((*vtbl).Release)(ptr);
+                    return None;
+                }
+                slot.set(ptr);
+                Some(ptr)
+            }
+        })
+    }
+
+    fn remove_from_taskbar(h: HWND) {
+        if let Some(ptr) = taskbar_list() {
+            unsafe {
+                let vtbl = *(ptr as *mut *const ITaskbarListVtbl);
+                ((*vtbl).DeleteTab)(ptr, h);
+            }
         }
     }
 
@@ -140,6 +216,9 @@ mod imp {
         if let Some(h) = hwnd(window) {
             let changed = make_tool_window(h);
             send_to_bottom(h, None, changed);
+            // Cabut tombol taskbar yang mungkin sudah dibuat sebelum gaya
+            // tool-window diterapkan (atau setelah GTK mereset ex-style).
+            remove_from_taskbar(h);
         }
     }
 

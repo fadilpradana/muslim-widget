@@ -1,4 +1,4 @@
-//! Jendela Pengaturan Muslim Widget dengan 6 tab dan live preview ke widget.
+//! Jendela Pengaturan Muslim Widget dengan 7 tab dan live preview ke widget.
 //!
 //! Semua kontrol langsung memanggil `commit_settings` sehingga perubahan
 //! tersimpan otomatis ke `~/.config/muslim-widget/config.json`, jadwal dihitung
@@ -8,7 +8,7 @@
 
 use crate::config::{AsharMethod, LocationMode, TimeSeparator, WidgetPosition};
 use crate::theme;
-use crate::{commit_settings, spawn_events_fetch, spawn_location_fetch, AppState, SettingsChange};
+use crate::{commit_settings, spawn_events_fetch, spawn_location_fetch, spawn_update_check, spawn_update_install, AppState, SettingsChange};
 use gtk::gio::prelude::*;
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -69,6 +69,9 @@ pub struct SettingsUi {
     show_imsak: gtk::Switch,
     show_terbit: gtk::Switch,
     show_syuruq: gtk::Switch,
+    check_updates: gtk::Switch,
+    auto_update: gtk::Switch,
+    pub update_status: gtk::Label,
 }
 
 /// Buka jendela Pengaturan (atau tampilkan kembali bila sudah pernah dibuat).
@@ -101,12 +104,13 @@ fn apply(
 /// Sinkronkan semua kontrol dari config terkini (dipakai saat membuka ulang
 /// jendela dan setelah tombol Reset).
 pub fn sync_all(shared: &Rc<RefCell<AppState>>, ui: &SettingsUi) {
-    let (cfg, auto_label, events_note_text) = {
+    let (cfg, auto_label, events_note_text, update_status_text) = {
         let st = shared.borrow();
         (
             st.cfg.clone(),
             st.auto_location.label.clone(),
             st.events_status.clone(),
+            st.update_status.clone(),
         )
     };
 
@@ -127,6 +131,10 @@ pub fn sync_all(shared: &Rc<RefCell<AppState>>, ui: &SettingsUi) {
     ui.show_terbit.set_active(cfg.show_terbit);
     ui.show_syuruq.set_active(cfg.show_syuruq);
     ui.separator.set_selected(cfg.time_separator.index());
+    ui.check_updates.set_active(cfg.check_updates);
+    ui.auto_update.set_active(cfg.auto_update);
+    ui.auto_update.set_sensitive(cfg.check_updates);
+    ui.update_status.set_label(&update_status_text);
 
     // Hisab
     ui.ashar_drop.set_selected(cfg.ashar_method.index());
@@ -511,6 +519,154 @@ fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<
         }
         body.append(&small_label(
             "Contoh di top bar: “Maghrib 17.40” (titik) atau “Maghrib 17:40” (titik dua) — tanpa titik dua setelah nama sholat. Transparansi panel dropdown bisa diatur di tab Tampilan.",
+            "hint",
+        ));
+        root_umum.append(&sec);
+    }
+    let check_updates;
+    let auto_update;
+    let update_status;
+    {
+        let (sec, body) = section(
+            "Update Aplikasi",
+            "Muslim Widget memeriksa rilis baru di GitHub secara berkala (tiap 6 jam) dan memberi notifikasi bila ada versi terbaru.",
+        );
+
+        check_updates = make_switch(cfg.check_updates);
+        body.append(&field_row("Periksa update & beri tahu bila ada versi baru", &check_updates));
+
+        auto_update = make_switch(cfg.auto_update);
+        auto_update.set_sensitive(cfg.check_updates);
+        body.append(&field_row("Auto update (unduh & pasang otomatis)", &auto_update));
+
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            let auto_sw = auto_update.clone();
+            check_updates.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                if syncing.get() {
+                    return;
+                }
+                if !on {
+                    auto_sw.set_active(false);
+                }
+                auto_sw.set_sensitive(on);
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.check_updates = on;
+                    if !on {
+                        st.cfg.auto_update = false;
+                    }
+                });
+                if on {
+                    spawn_update_check(&shared, false);
+                }
+            });
+        }
+        {
+            let shared = shared.clone();
+            let syncing = syncing.clone();
+            auto_update.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                apply(&shared, &syncing, SettingsChange::NONE, |st| {
+                    st.cfg.auto_update = on;
+                });
+                if on && !syncing.get() {
+                    spawn_update_check(&shared, false);
+                }
+            });
+        }
+
+        let btn_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let check_btn = gtk::Button::with_label("Cek Update Sekarang");
+        check_btn.add_css_class("accent-button");
+        {
+            let shared = shared.clone();
+            check_btn.connect_clicked(move |_| {
+                spawn_update_check(&shared, true);
+            });
+        }
+        btn_row.append(&check_btn);
+
+        let install_btn = gtk::Button::with_label("Unduh & Pasang Update");
+        {
+            let shared = shared.clone();
+            install_btn.connect_clicked(move |_| {
+                let info = {
+                    let mut st = shared.borrow_mut();
+                    if st.update_checking || st.update_installing {
+                        return;
+                    }
+                    let Some(info) = st.update_info.clone() else {
+                        let status =
+                            "Belum ada informasi rilis. Jalankan “Cek Update Sekarang” terlebih dahulu."
+                                .to_string();
+                        st.update_status = status.clone();
+                        if let Some(su) = &st.settings_ui {
+                            su.update_status.set_label(&status);
+                        }
+                        return;
+                    };
+                    if !crate::update::is_newer(&info.version, crate::update::CURRENT_VERSION) {
+                        let status = format!(
+                            "Versi v{} sudah terbaru.",
+                            crate::update::CURRENT_VERSION
+                        );
+                        st.update_status = status.clone();
+                        if let Some(su) = &st.settings_ui {
+                            su.update_status.set_label(&status);
+                        }
+                        return;
+                    }
+                    if !crate::update::auto_update_supported(Some(&info)) {
+                        let kind = crate::update::detect_install_kind();
+                        let reason = match kind {
+                            crate::update::InstallKind::Unsupported(r) => r,
+                            _ => "aset update otomatis tidak tersedia pada rilis ini".to_string(),
+                        };
+                        let status = format!("Update manual diperlukan: {reason}.");
+                        st.update_status = status.clone();
+                        if let Some(su) = &st.settings_ui {
+                            su.update_status.set_label(&status);
+                        }
+                        return;
+                    }
+                    st.update_installing = true;
+                    let status = format!(
+                        "Mengunduh & memasang update v{}...",
+                        info.version
+                    );
+                    st.update_status = status.clone();
+                    if let Some(su) = &st.settings_ui {
+                        su.update_status.set_label(&status);
+                    }
+                    info
+                };
+                spawn_update_install(&shared, info);
+            });
+        }
+        btn_row.append(&install_btn);
+
+        let release_btn = gtk::Button::with_label("Buka Halaman Rilis");
+        {
+            release_btn.connect_clicked(move |_| {
+                let _ = gtk::gio::AppInfo::launch_default_for_uri(
+                    crate::update::RELEASES_URL,
+                    None::<&gtk::gio::AppLaunchContext>,
+                );
+            });
+        }
+        btn_row.append(&release_btn);
+        body.append(&btn_row);
+
+        update_status = small_label(
+            &shared.borrow().update_status,
+            "hint",
+        );
+        body.append(&update_status);
+
+        body.append(&small_label(
+            "Auto update berlaku untuk AppImage / binary Linux, installer Windows, dan aplikasi .app macOS. Pemasangan sistem (.deb/.rpm di /usr) tidak ditimpa otomatis — perbarui lewat manajer paket atau unduh dari halaman rilis.",
             "hint",
         ));
         root_umum.append(&sec);
@@ -1386,6 +1542,9 @@ fn build_settings(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) -> Rc<
         show_imsak,
         show_terbit,
         show_syuruq,
+        check_updates,
+        auto_update,
+        update_status,
     });
     *ui_slot.borrow_mut() = Some(Rc::downgrade(&ui));
     ui

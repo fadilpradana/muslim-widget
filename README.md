@@ -29,13 +29,15 @@ Dikembangkan di Zorin OS 18.2 (`zorin:GNOME`, sesi **X11**) dengan GNOME Shell 4
 - 📅 **Google Calendar / Gmail (iCal/ICS)** — hubungkan URL rahasia iCal Google Calendar Anda; event ditandai titik biru dan tampil di agenda. Mendukung `https://`, `webcal://`, ICS publik, event seharian, dan RRULE dasar (harian/mingguan/bulanan/tahunan). Cache offline di `~/.cache/muslim_widget_events.json`, sinkron otomatis tiap 6 jam.
 - 🖥️ **Widget desktop lintas platform** — tanpa bingkai/tombol `×`/`↻`, selalu berada di dasar z-order dan tidak muncul di taskbar/Alt+Tab:
   - **Linux/X11**: `_NET_WM_STATE_BELOW + STICKY + SKIP_TASKBAR + SKIP_PAGER`, nomor desktop `4294967295`.
-  - **Windows**: Win32 `WS_EX_TOOLWINDOW` + `HWND_BOTTOM`.
+  - **Windows**: Win32 `WS_EX_TOOLWINDOW` + `ITaskbarList::DeleteTab` + `HWND_BOTTOM` — ikon aplikasi GTK tidak muncul di taskbar meskipun GTK4 mereset style bits jendela; watchdog menerapkannya ulang tiap tick.
   - **macOS**: AppKit desktop window level (`kCGDesktopWindowLevel`) + tampil di semua Space.
   - Bisa digeser dengan **Alt + drag** atau **Mode Geser** (menu klik kanan), posisi tersimpan di konfigurasi.
 - 📍 **7 posisi preset** — Kanan Atas, Kiri Atas, Kanan Tengah, Tengah, Kiri Tengah, Kanan Bawah, Kiri Bawah, plus margin X/Y dan tombol Reset Posisi.
 - 🔔 **Notifikasi desktop** — pengingat sebelum adzan (default 10 menit) dan tepat waktu untuk 5 salat wajib; deduplikasi persisten per `tanggal + nama_salat + jenis`; toleransi ≤60 detik agar notifikasi terlewat saat tidur tidak ditembakkan bertubi-tubi setelah bangun.
 - 📊 **Indikator top bar GNOME** *(khusus Linux/GNOME)* — mis. `Dzuhur 12:04` + ikon; dropdown berisi tanggal Hijriah, lokasi, event hari ini, jadwal lengkap dengan ikon, tombol **Pengaturan** dan **Perbarui Lokasi**; dibaca real-time via `Gio.FileMonitor`. Di Windows/macOS, widget desktop, Pengaturan, notifikasi, dan kalender tetap berfungsi penuh.
 - ⚙️ **Pengaturan 7 tab dengan live preview & auto-save** — Umum, Hisab, Lokasi, Notifikasi, Kalender, Tampilan, Posisi Widget.
+- 📦 **Paket installer semua platform** — Linux `.deb`, `.rpm`, `.AppImage`, dan `.tar.gz`; Windows installer `.exe` (Inno Setup) + zip portable; macOS `.dmg`, `.pkg`, dan `.tar.gz`. Semua platform tetap punya installer satu perintah (`install.sh`, `install.ps1`, `install-macos.sh`).
+- 🔄 **Notifikasi update & auto update** — mengecek rilis terbaru di GitHub tiap 6 jam, mengirim notifikasi sekali per versi baru, dan menyediakan opsi **Auto update** (unduh & pasang otomatis lalu mulai ulang) di **Pengaturan → Umum → Update Aplikasi** atau menu klik kanan **Cek Update**.
 - 🎨 **Kustomisasi tampilan** — opasitas background widget, opasitas panel dropdown top bar, warna background/teks/aksen, border radius, padding, skala font, format jam (`17.40` / `17:40`), tampilkan/sembunyikan judul, Hijriah, kalender, dan countdown.
 - ⚡ **Startup cepat & single-instance** — autostart langsung tanpa jeda, render awal tanpa request jaringan (lokasi memakai cache/fallback, fetch berjalan di background thread); `--settings` membuka Pengaturan tanpa mematikan widget.
 - 🔕 **Mode latar** — widget bisa disembunyikan dari desktop; top bar, notifikasi, dan Pengaturan tetap berjalan.
@@ -48,16 +50,16 @@ Dihitung dari baris & byte file kode aplikasi di repositori (tidak termasuk `Car
 
 | Bahasa | Baris | Byte | % Byte | % Baris |
 |---|---:|---:|---:|---:|
-| **Rust** (`src/*.rs`) | 6.171 | 215.538 | **82,1%** | **79,9%** |
-| SVG (ikon lokal) | 344 | 16.844 | 6,4% | 4,5% |
-| JavaScript (ekstensi GNOME) | 382 | 13.217 | 5,0% | 4,9% |
-| JSON (data hari libur & metadata) | 445 | 8.360 | 3,2% | 5,8% |
-| CSS (tema widget & ekstensi) | 365 | 7.983 | 3,0% | 4,7% |
-| TOML (`Cargo.toml`) | 19 | 511 | 0,2% | 0,2% |
+| **Rust** (`src/*.rs`) | 7.843 | 278.419 | **85,4%** | **83,3%** |
+| SVG (ikon lokal) | 344 | 16.844 | 5,2% | 3,7% |
+| JavaScript (ekstensi GNOME) | 382 | 13.217 | 4,1% | 4,1% |
+| JSON (data hari libur & metadata) | 445 | 8.360 | 2,6% | 4,7% |
+| CSS (tema widget & ekstensi) | 365 | 7.983 | 2,5% | 3,9% |
+| TOML (`Cargo.toml`) | 35 | 1.011 | 0,3% | 0,4% |
 
-> Jika `Cargo.lock` (1.982 baris, 49.323 byte) ikut dihitung, porsi Rust menjadi **69,1% byte / 63,6% baris** dan `Cargo.lock` 15,8% byte. GitHub Linguist umumnya mengecualikan lockfile dari statistik bahasa.
+> Jika `Cargo.lock` (2.259 baris, 56.596 byte) ikut dihitung, porsi Rust menjadi **72,8% byte / 67,2% baris** dan `Cargo.lock` 14,8% byte. GitHub Linguist umumnya mengecualikan lockfile dari statistik bahasa.
 >
-> **Bilah bahasa GitHub** hanya menghitung Rust, JavaScript, dan CSS (SVG/JSON/TOML tidak masuk hitungan Linguist): **Rust ±91,0%**, JavaScript ±5,6%, CSS ±3,4%.
+> **Bilah bahasa GitHub** hanya menghitung Rust, JavaScript, dan CSS (SVG/JSON/TOML tidak masuk hitungan Linguist): **Rust ±92,9%**, JavaScript ±4,4%, CSS ±2,7%.
 
 ---
 
@@ -96,6 +98,17 @@ Opsi installer:
 ./install.sh --uninstall      # lepas binary, launcher, autostart, ikon, ekstensi (config & cache tetap)
 ```
 
+**Paket Linux siap pasang** (unduh dari [Releases terbaru](https://github.com/fadilpradana/muslim-widget/releases/latest)):
+
+| Paket | Distro | Cara pasang |
+|---|---|---|
+| `muslim-widget_<versi>_amd64.deb` | Ubuntu / Debian / Linux Mint / Zorin OS | `sudo apt install ./muslim-widget_*_amd64.deb` |
+| `muslim-widget-<versi>-1.x86_64.rpm` | Fedora / RHEL / openSUSE | `sudo dnf install ./muslim-widget-*.rpm` atau `sudo zypper install ./muslim-widget-*.rpm` |
+| `muslim-widget-linux-x86_64.AppImage` | Semua distro Linux x86_64 modern | `chmod +x muslim-widget-linux-x86_64.AppImage && ./muslim-widget-linux-x86_64.AppImage` |
+| `muslim-widget-linux-x86_64.tar.gz` | Semua distro (manual / `install.sh`) | diekstrak, atau pakai `install.sh` di atas |
+
+> `.deb`/`.rpm` memasang ke `/usr/bin`, launcher menu aplikasi, ikon, autostart `/etc/xdg/autostart`, dan ekstensi GNOME di `/usr/share/gnome-shell/extensions/muslim-widget@local`. AppImage sudah membundel GTK4, loader SVG gdk-pixbuf, schema GSettings, ikon Adwaita, dan fontconfig; cukup satu berkas. Untuk Debian/Ubuntu 24.04+, Fedora 40+, Arch, dan openSUSE Tumbleweed (glibc ≥ 2.39).
+
 Atau jalankan langsung dari repo lokal:
 
 ```bash
@@ -114,7 +127,11 @@ Buka **PowerShell** lalu jalankan:
 irm https://raw.githubusercontent.com/fadilpradana/muslim-widget/main/install.ps1 | iex
 ```
 
-Installer akan mengunduh paket portable `muslim-widget-windows-x86_64.zip` (sudah berisi `muslim-widget.exe` + seluruh DLL GTK4, loader SVG, schema, ikon, fontconfig), memasangnya ke `%LOCALAPPDATA%\Programs\MuslimWidget`, serta membuat shortcut **Start Menu** (membuka Pengaturan) dan **Startup** (widget berjalan otomatis saat login). Tidak perlu memasang GTK atau Rust.
+Installer akan mengunduh **installer resmi `muslim-widget-setup-x86_64.exe`** (Inno Setup, sudah termasuk `muslim-widget.exe` + seluruh DLL GTK4, loader SVG, schema, ikon, fontconfig), memasangnya ke `%LOCALAPPDATA%\Programs\MuslimWidget` tanpa perlu hak admin, serta membuat shortcut **Start Menu** (membuka Pengaturan) dan **Startup** (widget berjalan otomatis saat login). Jika installer `.exe` tidak tersedia, skrip otomatis memakai paket portable `muslim-widget-windows-x86_64.zip`. Tidak perlu memasang GTK atau Rust.
+
+Atau unduh langsung dari [Releases](https://github.com/fadilpradana/muslim-widget/releases):
+- `muslim-widget-setup-x86_64.exe` — installer per-user (dukung mode senyap: `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`; opsional `/DIR="folder"`).
+- `muslim-widget-windows-x86_64.zip` — paket portable; ekstrak lalu jalankan `muslim-widget.cmd` (atau `muslim-widget.cmd --settings`).
 
 Opsi (dari repo lokal / PowerShell):
 
@@ -122,10 +139,10 @@ Opsi (dari repo lokal / PowerShell):
 .\install.ps1                 # pasang dari rilis terbaru
 .\install.ps1 -NoLaunch       # pasang tanpa langsung menjalankan widget
 .\install.ps1 -Uninstall      # lepas aplikasi, shortcut, dan autostart (config & cache tetap)
-.\install.ps1 -Version v0.1.0 # pasang versi rilis tertentu
+.\install.ps1 -Version v0.2.0 # pasang versi rilis tertentu
 ```
 
-> Jika Windows SmartScreen menampilkan peringatan karena paket belum ditandatangani secara komersial, pilih **More info → Run anyway**. Paket juga bisa diunduh manual dari halaman [Releases](https://github.com/fadilpradana/muslim-widget/releases), diekstrak, lalu jalankan `muslim-widget.cmd`.
+> Jika Windows SmartScreen menampilkan peringatan karena paket belum ditandatangani secara komersial, pilih **More info → Run anyway**. Widget sengaja tidak menampilkan ikon di taskbar/Alt+Tab (berlaku seperti widget desktop biasa); jendela **Pengaturan** tetap muncul normal di taskbar.
 
 ### 🍎 macOS 11+ (Apple Silicon & Intel)
 
@@ -136,9 +153,14 @@ curl -fsSL https://raw.githubusercontent.com/fadilpradana/muslim-widget/main/ins
 ```
 
 Installer akan:
-1. Mengunduh `Muslim Widget.app` siap pakai (`muslim-widget-macos-arm64.tar.gz` untuk Apple Silicon atau `muslim-widget-macos-x86_64.tar.gz` untuk Intel) yang sudah membundel GTK4, loader SVG, schema, ikon, dan fontconfig.
+1. Mengunduh **DMG** rilis (`muslim-widget-macos-arm64.dmg` untuk Apple Silicon atau `muslim-widget-macos-x86_64.dmg` untuk Intel), me-mount-nya, menyalin `Muslim Widget.app` (sudah membundel GTK4, loader SVG, schema, ikon, dan fontconfig) ke `~/Applications`, lalu melepas mount. Jika DMG gagal, otomatis mencoba `muslim-widget-macos-<arsitektur>.tar.gz`.
 2. Jika rilis prebuilt belum tersedia atau arsitektur tidak cocok, installer memasang dependensi lewat Homebrew (`gtk4`, `librsvg`, `adwaita-icon-theme`, `dylibbundler`, `pkg-config`) untuk Apple Silicon, atau lewat conda-forge/micromamba (`gtk4`, `librsvg`, `adwaita-icon-theme`, `pkg-config`, `zlib`, `expat`, `libxml2-devel`, `gettext`) + `dylibbundler` Homebrew untuk Intel, memasang Rust via rustup bila perlu, lalu membangun `.app` dari source.
-3. Memasang aplikasi ke `~/Applications/Muslim Widget.app` dan LaunchAgent autostart `~/Library/LaunchAgents/com.muslimwidget.desktop.plist`.
+3. Memasang LaunchAgent autostart `~/Library/LaunchAgents/com.muslimwidget.desktop.plist`.
+
+**Paket macOS siap pasang** ([Releases](https://github.com/fadilpradana/muslim-widget/releases)):
+- `muslim-widget-macos-arm64.dmg` / `muslim-widget-macos-x86_64.dmg` — buka DMG lalu geser **Muslim Widget.app** ke folder **Applications** (atau `~/Applications`). Paling mudah dan mendukung auto update.
+- `muslim-widget-macos-arm64.pkg` / `muslim-widget-macos-x86_64.pkg` — installer sistem: memasang `Muslim Widget.app` ke `/Applications` dan LaunchAgent untuk pengguna yang sedang login. Jalankan dengan `sudo installer -pkg muslim-widget-macos-arm64.pkg -target /` atau klik dua kali.
+- `muslim-widget-macos-arm64.tar.gz` / `muslim-widget-macos-x86_64.tar.gz` — arsip `.app`, diekstrak manual atau dipakai `install-macos.sh`.
 
 Opsi:
 
@@ -169,7 +191,7 @@ cd muslim-widget
 
 # Linux / macOS
 cargo build --release
-cargo test --release      # 50 test lulus (+ 1 uji jaringan opsional)
+cargo test --release      # 53 test lulus (+ 1 uji jaringan opsional)
 
 # Windows (MSYS2 UCRT64)
 cargo build --release
@@ -182,21 +204,40 @@ cargo test --release
 ### Paket rilis manual
 
 ```bash
-# Linux: tar.gz berisi binary + ekstensi + ikon
-# Windows (MSYS2 UCRT64): zip portable lengkap dengan DLL GTK4
-bash packaging/windows/package.sh dist
+# ── Linux ────────────────────────────────────────────────────────────────
+cargo build --release
+VERSION="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n1)"
+# paket Debian (.deb) — butuh dpkg-dev
+bash packaging/linux/make-deb.sh target/release/muslim-widget "$VERSION" dist
+# paket RPM — butuh rpm/rpmbuild
+bash packaging/linux/make-rpm.sh target/release/muslim-widget "$VERSION" dist
+# AppImage mandiri — butuh librsvg2-bin/ImageMagick, gdk-pixbuf-query-loaders, glib-compile-schemas
+bash packaging/linux/make-appimage.sh target/release/muslim-widget "$VERSION" dist
+# tar.gz portable (dipakai install.sh)
+mkdir -p dist/linux/assets/icons && cp target/release/muslim-widget dist/linux/ \
+  && cp -a extension dist/linux/ && cp assets/icons/subuh.svg dist/linux/assets/icons/ \
+  && cp LICENSE README.md dist/linux/ \
+  && tar -C dist/linux -czf dist/muslim-widget-linux-x86_64.tar.gz .
 
-# macOS: bundel "Muslim Widget.app" + tar.gz
-packaging/macos/make-app.sh target/release/muslim-widget "dist/Muslim Widget.app" 0.1.0
-tar -C dist -czf dist/muslim-widget-macos-$(uname -m | sed 's/arm64/arm64/;s/x86_64/x86_64/').tar.gz "Muslim Widget.app"
+# ── Windows (MSYS2 UCRT64) ───────────────────────────────────────────────
+bash packaging/windows/package.sh dist "$VERSION"          # zip portable + DLL GTK4
+powershell -ExecutionPolicy Bypass -File packaging/windows/make-installer.ps1 -Version "$VERSION"
+# installer .exe butuh Inno Setup 6 (ISCC.exe); skrip memasang via choco bila belum ada
+
+# ── macOS ────────────────────────────────────────────────────────────────
+packaging/macos/make-app.sh target/release/muslim-widget "dist/Muslim Widget.app" "$VERSION"
+ARCH="$(uname -m)"
+tar -C dist -czf "dist/muslim-widget-macos-${ARCH}.tar.gz" "Muslim Widget.app"
+packaging/macos/make-dmg.sh "dist/Muslim Widget.app" "$VERSION" dist "$ARCH"
+packaging/macos/make-pkg.sh "dist/Muslim Widget.app" "$VERSION" dist "$ARCH"
 ```
 
-Workflow GitHub Actions (`.github/workflows/build.yml`) otomatis menguji, membangun, dan mengemas Linux, Windows, macOS arm64, dan macOS x86_64 pada setiap push/PR. Saat tag `v*` dibuat (mis. `git tag v0.1.0 && git push origin v0.1.0`), keempat aset rilis langsung dipublikasikan ke halaman **Releases** dengan nama:
+Workflow GitHub Actions (`.github/workflows/build.yml`) otomatis menguji, membangun, dan mengemas Linux, Windows, macOS arm64, dan macOS x86_64 pada setiap push/PR. Saat tag `v*` dibuat (mis. `git tag v0.2.0 && git push origin v0.2.0`) dan versi di `Cargo.toml` cocok, seluruh aset rilis langsung dipublikasikan ke halaman **Releases**:
 
-- `muslim-widget-linux-x86_64.tar.gz`
-- `muslim-widget-windows-x86_64.zip`
-- `muslim-widget-macos-arm64.tar.gz`
-- `muslim-widget-macos-x86_64.tar.gz`
+- **Linux**: `muslim-widget-linux-x86_64.tar.gz`, `muslim-widget-linux-x86_64.AppImage`, `muslim-widget_<versi>_amd64.deb`, `muslim-widget-<versi>-1.x86_64.rpm`
+- **Windows**: `muslim-widget-setup-x86_64.exe`, `muslim-widget-windows-x86_64.zip`
+- **macOS arm64**: `muslim-widget-macos-arm64.tar.gz`, `muslim-widget-macos-arm64.dmg`, `muslim-widget-macos-arm64.pkg`
+- **macOS x86_64**: `muslim-widget-macos-x86_64.tar.gz`, `muslim-widget-macos-x86_64.dmg`, `muslim-widget-macos-x86_64.pkg`
 
 ### Instalasi manual di Linux
 
@@ -264,6 +305,7 @@ nohup "$HOME/.local/bin/muslim-widget" >/dev/null 2>&1 &
 | Reset posisi | Klik kanan widget → **Reset Posisi**, atau **Pengaturan → Posisi Widget → Reset Posisi** |
 | Sembunyikan widget desktop | **Pengaturan → Posisi Widget → Tampilkan widget di desktop** (top bar & notifikasi tetap berjalan) |
 | Perbarui lokasi | Klik kanan widget → **Perbarui Lokasi**, atau tombol **Refresh Lokasi Sekarang** / **Perbarui Lokasi** di top bar |
+| Cek update | Klik kanan widget → **Cek Update**, atau **Pengaturan → Umum → Cek Update Sekarang** |
 | Tes notifikasi | **Pengaturan → Notifikasi → Tes Notifikasi**, atau `muslim-widget --test-notification` |
 | Buka Pengaturan dari terminal | `muslim-widget --settings` |
 | Perbarui lokasi dari terminal | `muslim-widget --refresh-location` |
@@ -283,7 +325,7 @@ muslim-widget --version           # tampilkan versi (tanpa GUI)
 
 ## ⚙️ Pengaturan (7 Tab)
 
-1. **Umum** — tampilkan/sembunyikan judul widget (`Jadwal Salat`), tanggal Hijriah, kalender bulanan, hitung mundur sholat berikutnya, baris Imsak/Terbit/Syuruq; koreksi hari Hijriah `-2..+2`; format jam top bar (`17.40` vs `17:40`).
+1. **Umum** — tampilkan/sembunyikan judul widget (`Jadwal Salat`), tanggal Hijriah, kalender bulanan, hitung mundur sholat berikutnya, baris Imsak/Terbit/Syuruq; koreksi hari Hijriah `-2..+2`; format jam top bar (`17.40` vs `17:40`); **Update Aplikasi** (periksa update otomatis, auto update, Cek Update Sekarang, Unduh & Pasang Update, Buka Halaman Rilis, status update).
 2. **Hisab** — default **Kemenag RI**, mazhab Ashar (`Syafi'i` / `Hanafi`), koreksi menit manual per waktu (`-15..+15`), sudut Subuh/Isya lanjutan, tombol **Reset ke Default Kemenag**.
 3. **Lokasi** — `Manual` (nama lokasi, lintang, bujur, elevasi) atau `Otomatis (IP Geolocation)` + tombol **Refresh Lokasi Sekarang**.
 4. **Notifikasi** — pengingat sebelum adzan (default 10 menit), notifikasi tepat waktu, tombol **Tes Notifikasi**.
@@ -357,6 +399,28 @@ Divalidasi terhadap referensi Kemenag RI (Aladhan method 20, tanpa ihtiyat/dip) 
 
 ---
 
+## 🔄 Update Aplikasi & Auto Update
+
+- **Cek update otomatis** (aktif secara default): setiap 6 jam dan saat start pertama, aplikasi membaca rilis terbaru dari GitHub (`releases/latest`), membandingkan versi semver dengan versi terpasang, lalu mengirim **notifikasi desktop sekali per versi baru**. Status terakhir terlihat di **Pengaturan → Umum → Update Aplikasi** dan bisa dipicu manual lewat tombol **Cek Update Sekarang** atau klik kanan widget → **Cek Update**.
+- **Pilihan di Pengaturan → Umum → Update Aplikasi**:
+  - **Periksa update & beri tahu bila ada versi baru** (`check_updates`, default aktif).
+  - **Auto update (unduh & pasang otomatis)** (`auto_update`, default nonaktif) — saat versi baru terdeteksi, aplikasi mengunduh aset yang sesuai, memasangnya, lalu memulai ulang otomatis. Jika versi terbaru sudah dicoba dan gagal, tidak diulang terus-menerus; gunakan tombol **Unduh & Pasang Update** untuk mencoba lagi.
+  - **Unduh & Pasang Update** — pasang manual update yang terdeteksi; **Buka Halaman Rilis** — buka GitHub Releases di browser.
+- **Dukungan auto update per jenis pemasangan**:
+
+| Pemasangan | Aset update | Auto update |
+|---|---|---|
+| Linux AppImage | `muslim-widget-linux-x86_64.AppImage` | ✅ ganti berkas di tempat lalu restart |
+| Linux `~/.local/bin` (tar.gz / `install.sh`) | `muslim-widget-linux-x86_64.tar.gz` | ✅ ganti binary + ekstensi + ikon lalu restart |
+| Linux `.deb` / `.rpm` (di `/usr`) | — | ⚠️ tidak menimpa paket sistem; perbarui lewat `apt`/`dnf` atau unduh rilis baru |
+| Windows installer / zip portable | `muslim-widget-setup-x86_64.exe` | ✅ jalankan installer senyap ke folder yang sama lalu buka ulang widget |
+| macOS `.app` di folder yang bisa ditulis (mis. `~/Applications` atau `/Applications` untuk admin) | `muslim-widget-macos-<arsitektur>.tar.gz` | ✅ ganti bundle `.app` lalu buka ulang |
+| macOS `.app` di volume read-only / tanpa izin tulis | — | ⚠️ unduh manual `.dmg`/`.pkg` |
+
+- **Deduplikasi notifikasi update** disimpan di cache `muslim_widget_update.json` bersama timestamp pengecekan terakhir (lihat tabel file runtime di bawah). Pemeriksaan update memerlukan koneksi internet; selain itu aplikasi tetap berjalan penuh offline.
+
+---
+
 ## 🔔 Notifikasi & Tidur/Bangun
 
 - Notifikasi dikirim dengan appname **“Muslim Widget”** melalui `notify-rust` (Linux: libnotify/DBus dengan fallback `notify-send`; Windows: Windows Toast; macOS: Notification Center dengan bundle ID `com.muslimwidget.desktop`).
@@ -384,6 +448,7 @@ muslim-widget/
 │   ├── settings.rs   # jendela Pengaturan 7 tab (GTK4)
 │   ├── status.rs     # file status JSON untuk ekstensi top bar
 │   ├── theme.rs      # tema CSS dinamis dari config
+│   ├── update.rs     # cek rilis GitHub, notifikasi update, auto update lintas OS
 │   └── x11.rs        # properti & pemindahan window X11 (x11rb, khusus Linux)
 ├── assets/
 │   ├── icons/*.svg      # ikon colorful tiap waktu salat
@@ -395,8 +460,9 @@ muslim-widget/
 │   └── icons/*.svg
 ├── docs/                # screenshot README
 ├── packaging/
-│   ├── windows/         # script paket zip portable (MSYS2) + launcher .cmd/.vbs/.ps1
-│   └── macos/           # make-app.sh pembuat "Muslim Widget.app" portabel
+│   ├── linux/           # make-deb.sh, make-rpm.sh, make-appimage.sh, desktop files
+│   ├── windows/         # package.sh (zip portable), muslim-widget.iss + make-installer.ps1 (.exe)
+│   └── macos/           # make-app.sh, make-dmg.sh, make-pkg.sh
 ├── .github/workflows/   # CI/CD build & rilis Linux/Windows/macOS
 ├── install.sh           # installer Linux satu perintah
 ├── install.ps1          # installer Windows satu perintah
@@ -416,6 +482,7 @@ File runtime:
 | Cache hari libur & Google Calendar | `~/.cache/muslim_widget_events.json` | `%LOCALAPPDATA%\muslim_widget_events.json` | `~/Library/Caches/muslim_widget_events.json` |
 | Deduplikasi notifikasi | `~/.cache/muslim_widget_notif.json` | `%LOCALAPPDATA%\muslim_widget_notif.json` | `~/Library/Caches/muslim_widget_notif.json` |
 | Cache lokasi IP | `~/.cache/muslim_widget_loc.json` | `%LOCALAPPDATA%\muslim_widget_loc.json` | `~/Library/Caches/muslim_widget_loc.json` |
+| Status cek update & deduplikasi notifikasi update | `~/.cache/muslim_widget_update.json` | `%LOCALAPPDATA%\muslim_widget_update.json` | `~/Library/Caches/muslim_widget_update.json` |
 
 Environment `MUSLIM_WIDGET_CONFIG_DIR` dan `MUSLIM_WIDGET_CACHE_DIR` dapat dipakai untuk menimpa folder konfigurasi/cache di platform mana pun.
 
@@ -432,6 +499,8 @@ Environment `MUSLIM_WIDGET_CONFIG_DIR` dan `MUSLIM_WIDGET_CACHE_DIR` dapat dipak
 - **Notifikasi tidak berbunyi** — matikan **Jangan Ganggu**, pastikan layar tidak terkunci, lalu uji lewat **Pengaturan → Notifikasi → Tes Notifikasi**.
 - **Tanggal Hijriah beda 1 hari** — sesuaikan **Koreksi hari Hijriah** di **Pengaturan → Umum**.
 - **Google Calendar gagal sinkron** — pastikan URL rahasia iCal disalin lengkap dan kalender tidak dihapus; cek pesan status di **Pengaturan → Kalender**.
+- **Update tidak terdeteksi / auto update gagal** — cek koneksi internet lalu klik **Pengaturan → Umum → Cek Update Sekarang** dan lihat label status. Pemasangan `.deb`/`.rpm` sistem memang tidak ditimpa otomatis; perbarui lewat manajer paket atau unduh rilis terbaru. Pada Windows, pastikan folder `%LOCALAPPDATA%\Programs\MuslimWidget` dapat ditulis pengguna; di macOS pastikan folder induk `.app` dapat ditulis.
+- **Ikon Muslim Widget masih terlihat di taskbar Windows** — pastikan memakai versi 0.2.0+ yang memanggil `ITaskbarList::DeleteTab` + `WS_EX_TOOLWINDOW` (watchdog tiap 500 ms). Jendela **Pengaturan** memang tampil di taskbar; hanya jendela widget yang disembunyikan.
 
 ---
 

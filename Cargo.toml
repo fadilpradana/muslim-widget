@@ -1,6 +1,6 @@
 [package]
 name = "muslim-widget"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Muslim Widget — widget desktop lintas platform (Linux/Windows/macOS) jadwal salat dengan hisab offline Kemenag RI, kalender Hijriah, notifikasi, dan indikator top bar GNOME"
 
@@ -20,6 +20,8 @@ x11rb = "0.13"
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Input_KeyboardAndMouse",
 ] }

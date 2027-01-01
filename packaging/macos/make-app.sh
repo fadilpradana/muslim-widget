@@ -11,8 +11,8 @@ set -euo pipefail
 
 BIN="${1:?path binary muslim-widget}"
 OUT_APP="${2:?path output .app}"
-VERSION="${3:-0.1.0}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+VERSION="${3:-$(sed -n 's/^version = "\([^"]*\)".*/\1/p' "$ROOT/Cargo.toml" | head -n1)}"
 
 [ "$(uname -s)" = "Darwin" ] || { echo "make-app.sh hanya untuk macOS" >&2; exit 1; }
 [ -f "$BIN" ] || { echo "Binary tidak ditemukan: $BIN" >&2; exit 1; }

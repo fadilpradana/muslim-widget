@@ -24,7 +24,11 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libx11-dev libdbus-1-dev libnotify-bin librsvg2-bin
+          sudo apt-get install -y \
+            build-essential pkg-config file \
+            libgtk-4-dev libx11-dev libdbus-1-dev libnotify-bin \
+            librsvg2-bin libgdk-pixbuf-2.0-dev libglib2.0-bin \
+            dpkg-dev rpm
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -39,21 +43,36 @@ jobs:
       - name: Verify binary
         run: ./target/release/muslim-widget --version
 
-      - name: Package
+      - name: Package (tar.gz, .deb, .rpm, AppImage)
         run: |
           set -euo pipefail
+          VERSION="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n1)"
+          echo "Versi: $VERSION"
+
           mkdir -p dist/linux/assets/icons
           cp target/release/muslim-widget dist/linux/
           cp -a extension dist/linux/
           cp assets/icons/subuh.svg dist/linux/assets/icons/
           cp LICENSE README.md dist/linux/
           tar -C dist/linux -czf dist/muslim-widget-linux-x86_64.tar.gz .
-          ls -lh dist/muslim-widget-linux-x86_64.tar.gz
+
+          bash packaging/linux/make-deb.sh target/release/muslim-widget "$VERSION" dist
+          bash packaging/linux/make-rpm.sh target/release/muslim-widget "$VERSION" dist
+          bash packaging/linux/make-appimage.sh target/release/muslim-widget "$VERSION" dist
+
+          ls -lh dist/muslim-widget-linux-x86_64.tar.gz \
+                 dist/muslim-widget-linux-x86_64.AppImage \
+                 dist/muslim-widget_*_amd64.deb \
+                 dist/muslim-widget-*.rpm
 
       - uses: actions/upload-artifact@v4
         with:
           name: muslim-widget-linux-x86_64
-          path: dist/muslim-widget-linux-x86_64.tar.gz
+          path: |
+            dist/muslim-widget-linux-x86_64.tar.gz
+            dist/muslim-widget-linux-x86_64.AppImage
+            dist/muslim-widget_*_amd64.deb
+            dist/muslim-widget-*.rpm
 
   windows:
     name: Windows x86_64
@@ -85,13 +104,29 @@ jobs:
 
       - name: Package portable zip
         run: |
-          bash packaging/windows/package.sh dist
-          ls -lh dist/muslim-widget-windows-x86_64.zip
+          set -euo pipefail
+          VERSION="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n1)"
+          bash packaging/windows/package.sh dist "$VERSION"
+          ls -lh dist/muslim-widget-windows-x86_64.zip dist/muslim-widget-windows/muslim-widget.ico
+
+      - name: Build installer (.exe)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ((Get-Content Cargo.toml -Raw) -match '(?m)^version\s*=\s*"([^"]+)"') {
+            $version = $Matches[1]
+          } else {
+            throw "Versi tidak ditemukan di Cargo.toml"
+          }
+          ./packaging/windows/make-installer.ps1 -Version $version
+          Get-Item dist/muslim-widget-setup-x86_64.exe | Format-List Name,Length
 
       - uses: actions/upload-artifact@v4
         with:
           name: muslim-widget-windows-x86_64
-          path: dist/muslim-widget-windows-x86_64.zip
+          path: |
+            dist/muslim-widget-setup-x86_64.exe
+            dist/muslim-widget-windows-x86_64.zip
 
   macos:
     name: macOS ${{ matrix.arch }}
@@ -156,9 +191,11 @@ jobs:
           cargo build --release --locked
           ./target/release/muslim-widget --version
 
-      - name: Package .app
+      - name: Package .app, .dmg, .pkg
         run: |
           set -euo pipefail
+          VERSION="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n1)"
+          echo "Versi: $VERSION"
           mkdir -p dist
           if [ -n "${CONDA_PREFIX:-}" ]; then
             export GLIB_PREFIX="$CONDA_PREFIX"
@@ -168,14 +205,19 @@ jobs:
             export FONTCONFIG_PREFIX="$CONDA_PREFIX"
             export ADWAITA_PREFIX="$CONDA_PREFIX"
           fi
-          packaging/macos/make-app.sh target/release/muslim-widget "dist/Muslim Widget.app" 0.1.0
+          packaging/macos/make-app.sh target/release/muslim-widget "dist/Muslim Widget.app" "$VERSION"
           tar -C dist -czf "dist/muslim-widget-macos-${{ matrix.arch }}.tar.gz" "Muslim Widget.app"
-          ls -lh "dist/muslim-widget-macos-${{ matrix.arch }}.tar.gz"
+          packaging/macos/make-dmg.sh "dist/Muslim Widget.app" "$VERSION" dist "${{ matrix.arch }}"
+          packaging/macos/make-pkg.sh "dist/Muslim Widget.app" "$VERSION" dist "${{ matrix.arch }}"
+          ls -lh "dist/muslim-widget-macos-${{ matrix.arch }}."*
 
       - uses: actions/upload-artifact@v4
         with:
           name: muslim-widget-macos-${{ matrix.arch }}
-          path: dist/muslim-widget-macos-${{ matrix.arch }}.tar.gz
+          path: |
+            dist/muslim-widget-macos-${{ matrix.arch }}.tar.gz
+            dist/muslim-widget-macos-${{ matrix.arch }}.dmg
+            dist/muslim-widget-macos-${{ matrix.arch }}.pkg
 
   release:
     name: Publish release
@@ -183,6 +225,18 @@ jobs:
     needs: [linux, windows, macos]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify tag matches Cargo.toml version
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n1)"
+          TAG="${GITHUB_REF_NAME#v}"
+          if [ "$VERSION" != "$TAG" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} tidak cocok dengan versi Cargo.toml ($VERSION)"
+            exit 1
+          fi
+
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -195,7 +249,15 @@ jobs:
         with:
           files: |
             artifacts/muslim-widget-linux-x86_64.tar.gz
+            artifacts/muslim-widget-linux-x86_64.AppImage
+            artifacts/muslim-widget_*_amd64.deb
+            artifacts/muslim-widget-*.rpm
+            artifacts/muslim-widget-setup-x86_64.exe
             artifacts/muslim-widget-windows-x86_64.zip
             artifacts/muslim-widget-macos-arm64.tar.gz
+            artifacts/muslim-widget-macos-arm64.dmg
+            artifacts/muslim-widget-macos-arm64.pkg
             artifacts/muslim-widget-macos-x86_64.tar.gz
+            artifacts/muslim-widget-macos-x86_64.dmg
+            artifacts/muslim-widget-macos-x86_64.pkg
           generate_release_notes: true

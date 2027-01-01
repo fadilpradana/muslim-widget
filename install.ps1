@@ -5,11 +5,12 @@
 #   .\install.ps1                 # dari repo lokal
 #   .\install.ps1 -Uninstall      # lepas pemasangan
 #   .\install.ps1 -NoLaunch       # pasang tanpa langsung menjalankan
-#   .\install.ps1 -Version v0.1.0 # pasang versi rilis tertentu
+#   .\install.ps1 -Version v0.2.0 # pasang versi rilis tertentu
 #
-# Memasang aplikasi portable (exe + DLL GTK4) ke:
+# Memasang aplikasi ke:
 #   %LOCALAPPDATA%\Programs\MuslimWidget
-# plus shortcut Start Menu (Pengaturan) dan Startup (widget otomatis saat login).
+# Memakai installer resmi (muslim-widget-setup-x86_64.exe) bila tersedia,
+# dengan cadangan zip portable (muslim-widget-windows-x86_64.zip).
 
 param(
     [string]$Version = "latest",
@@ -41,6 +42,10 @@ function Stop-Widget {
 if ($Uninstall) {
     Say "Melepas Muslim Widget..."
     Stop-Widget
+    $uninstaller = Join-Path $InstallDir "unins000.exe"
+    if (Test-Path $uninstaller) {
+        Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+    }
     Remove-Item -Force -ErrorAction SilentlyContinue $StartShortcut, $AutoShortcut
     if (Test-Path $InstallDir) { Remove-Item -Recurse -Force $InstallDir }
     Ok "Aplikasi, shortcut, dan autostart dihapus."
@@ -48,18 +53,71 @@ if ($Uninstall) {
     exit 0
 }
 
-$ZipUrl = if ($Version -eq "latest") {
-    "$RepoUrl/releases/latest/download/muslim-widget-windows-x86_64.zip"
+if ($Version -eq "latest") {
+    $ReleaseBase = "$RepoUrl/releases/latest/download"
 } else {
-    "$RepoUrl/releases/download/$Version/muslim-widget-windows-x86_64.zip"
+    $ReleaseBase = "$RepoUrl/releases/download/$Version"
 }
+$SetupUrl = "$ReleaseBase/muslim-widget-setup-x86_64.exe"
+$ZipUrl = "$ReleaseBase/muslim-widget-windows-x86_64.zip"
 
 $TmpRoot = Join-Path ([IO.Path]::GetTempPath()) ("muslim-widget-" + [Guid]::NewGuid().ToString("N"))
+$SetupPath = Join-Path $TmpRoot "muslim-widget-setup.exe"
 $ZipPath = Join-Path $TmpRoot "muslim-widget.zip"
 $ExtractDir = Join-Path $TmpRoot "extract"
 New-Item -ItemType Directory -Force -Path $TmpRoot, $ExtractDir | Out-Null
 
+function Print-Footer {
+    Write-Host ""
+    Write-Host "Muslim Widget siap dipakai!" -ForegroundColor Green
+    Write-Host "  - Pengaturan : Start Menu -> Muslim Widget, atau: `"$InstallDir\muslim-widget.cmd`" --settings"
+    Write-Host "  - Geser widget: Alt + drag, atau klik kanan -> Mode Geser"
+    Write-Host "  - Config     : $env:APPDATA\muslim-widget\config.json"
+    Write-Host "  - Lepas      : .\install.ps1 -Uninstall"
+}
+
 try {
+    # ── 1) Coba installer resmi (.exe, Inno Setup) ─────────────────────────
+    $useSetup = $false
+    try {
+        Say "Mengunduh installer Muslim Widget..."
+        Invoke-WebRequest -Uri $SetupUrl -OutFile $SetupPath -UseBasicParsing
+        if ((Get-Item $SetupPath).Length -gt 100KB) { $useSetup = $true }
+    } catch {
+        $useSetup = $false
+    }
+
+    if ($useSetup) {
+        Say "Menjalankan installer ke $InstallDir ..."
+        Stop-Widget
+        $setupArgs = @(
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/SP-",
+            "/DIR=`"$InstallDir`""
+        )
+        $proc = Start-Process -FilePath $SetupPath -ArgumentList $setupArgs -PassThru -Wait
+        if ($proc.ExitCode -ne 0) {
+            throw "Installer gagal (exit code $($proc.ExitCode))."
+        }
+        # Pastikan runtime (loaders.cache & fonts.conf) termaterialisasi.
+        $setupScript = Join-Path $InstallDir "setup-runtime.ps1"
+        if (Test-Path $setupScript) { & $setupScript -Root $InstallDir }
+        Ok "Aplikasi terpasang melalui installer."
+        if (-not $NoLaunch) {
+            $launcher = Join-Path $InstallDir "launch.vbs"
+            if (Test-Path $launcher) {
+                Start-Process -FilePath $WScript -ArgumentList "`"$launcher`""
+                Ok "Muslim Widget dijalankan."
+            }
+        }
+        Print-Footer
+        exit 0
+    }
+
+    # ── 2) Cadangan: zip portable ──────────────────────────────────────────
+    Warn "Installer .exe tidak dapat diunduh — memakai paket zip portable."
     Say "Mengunduh Muslim Widget untuk Windows..."
     try {
         Invoke-WebRequest -Uri $ZipUrl -OutFile $ZipPath -UseBasicParsing
@@ -112,12 +170,7 @@ try {
         Ok "Muslim Widget dijalankan."
     }
 
-    Write-Host ""
-    Write-Host "Muslim Widget siap dipakai!" -ForegroundColor Green
-    Write-Host "  - Pengaturan : Start Menu -> Muslim Widget, atau: `"$InstallDir\muslim-widget.cmd`" --settings"
-    Write-Host "  - Geser widget: Alt + drag, atau klik kanan -> Mode Geser"
-    Write-Host "  - Config     : $env:APPDATA\muslim-widget\config.json"
-    Write-Host "  - Lepas      : .\install.ps1 -Uninstall"
+    Print-Footer
 } finally {
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $TmpRoot
 }

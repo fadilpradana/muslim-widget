@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Muslim Widget
+GenericName=Pengaturan Widget Jadwal Salat
+Comment=Widget jadwal salat, kalender Hijriah, notifikasi, dan indikator top bar GNOME
+Exec=env GDK_BACKEND=x11 /usr/bin/muslim-widget --settings
+Icon=muslim-widget
+Terminal=false
+StartupNotify=false
+StartupWMClass=com.muslimwidget.desktop
+X-GNOME-UsesNotifications=true
+Categories=Utility;Clock;

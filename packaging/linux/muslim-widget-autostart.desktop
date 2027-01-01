@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Muslim Widget
+Comment=Widget desktop jadwal salat + indikator top bar GNOME
+Exec=env GDK_BACKEND=x11 /usr/bin/muslim-widget
+Icon=muslim-widget
+Terminal=false
+StartupNotify=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=0
+Categories=Utility;Clock;

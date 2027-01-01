@@ -132,7 +132,9 @@ build_from_source() {
   fi
   say "Membangun Muslim Widget (release)..."
   ( cd "$build_dir" && cargo build --release )
-  "$build_dir/packaging/macos/make-app.sh" "$build_dir/target/release/muslim-widget" "$TMP/${APP_NAME}" "0.1.0"
+  local app_version
+  app_version="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' "$build_dir/Cargo.toml" | head -n1)"
+  "$build_dir/packaging/macos/make-app.sh" "$build_dir/target/release/muslim-widget" "$TMP/${APP_NAME}" "${app_version:-0.0.0}"
   BUILT_APP="$TMP/${APP_NAME}"
 }
 
@@ -144,18 +146,36 @@ if [ "$FROM_SOURCE" -eq 0 ] && [ -z "$LOCAL_SRC" ]; then
     x86_64) ASSET_ARCH="x86_64" ;;
     *) die "Arsitektur $ARCH belum didukung." ;;
   esac
-  ASSET_URL="${REPO_URL}/releases/latest/download/muslim-widget-macos-${ASSET_ARCH}.tar.gz"
+  ASSET_BASE="${REPO_URL}/releases/latest/download/muslim-widget-macos-${ASSET_ARCH}"
   say "Mengunduh Muslim Widget untuk macOS (${ASSET_ARCH})..."
-  if curl -fsSL --retry 2 --connect-timeout 15 -o "$TMP/macos.tar.gz" "$ASSET_URL" 2>/dev/null; then
-    mkdir -p "$TMP/release"
-    if tar -xzf "$TMP/macos.tar.gz" -C "$TMP/release" 2>/dev/null && [ -d "$TMP/release/${APP_NAME}" ]; then
-      BUILT_APP="$TMP/release/${APP_NAME}"
-      ok "Paket rilis siap."
+  # 1) Utamakan DMG (mount, salin "Muslim Widget.app", detach).
+  if curl -fsSL --retry 2 --connect-timeout 15 -o "$TMP/macos.dmg" "${ASSET_BASE}.dmg" 2>/dev/null; then
+    MOUNT="$TMP/dmg"
+    mkdir -p "$MOUNT"
+    if hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" "$TMP/macos.dmg" >/dev/null 2>&1; then
+      if [ -d "$MOUNT/${APP_NAME}" ]; then
+        cp -R "$MOUNT/${APP_NAME}" "$TMP/${APP_NAME}"
+        BUILT_APP="$TMP/${APP_NAME}"
+        ok "Paket DMG rilis siap."
+      fi
+      hdiutil detach "$MOUNT" >/dev/null 2>&1 || true
     else
-      warn "Arsip rilis tidak valid — akan build dari source."
+      warn "DMG tidak dapat di-mount — mencoba arsip tar.gz."
     fi
-  else
-    warn "Rilis prebuilt belum tersedia / tidak dapat diunduh — akan build dari source."
+  fi
+  # 2) Cadangan: arsip tar.gz rilis.
+  if [ -z "$BUILT_APP" ]; then
+    if curl -fsSL --retry 2 --connect-timeout 15 -o "$TMP/macos.tar.gz" "${ASSET_BASE}.tar.gz" 2>/dev/null; then
+      mkdir -p "$TMP/release"
+      if tar -xzf "$TMP/macos.tar.gz" -C "$TMP/release" 2>/dev/null && [ -d "$TMP/release/${APP_NAME}" ]; then
+        BUILT_APP="$TMP/release/${APP_NAME}"
+        ok "Paket rilis siap."
+      else
+        warn "Arsip rilis tidak valid — akan build dari source."
+      fi
+    else
+      warn "Rilis prebuilt belum tersedia / tidak dapat diunduh — akan build dari source."
+    fi
   fi
 fi
 if [ -z "$BUILT_APP" ]; then

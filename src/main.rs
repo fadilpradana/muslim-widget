@@ -21,6 +21,7 @@ mod platform;
 mod settings;
 mod status;
 mod theme;
+mod update;
 #[cfg(target_os = "linux")]
 mod x11;
 
@@ -112,6 +113,16 @@ pub struct AppState {
     pub last_events_fetch: i64,
     pub notified: NotifiedStore,
     pub css_provider: gtk::CssProvider,
+    // Update aplikasi
+    pub app: gtk::Application,
+    pub update_tx: mpsc::Sender<update::UpdateMsg>,
+    pub update_rx: mpsc::Receiver<update::UpdateMsg>,
+    pub update_checking: bool,
+    pub update_installing: bool,
+    pub update_status: String,
+    pub update_info: Option<update::ReleaseInfo>,
+    pub update_state: update::UpdateState,
+    pub last_update_check: i64,
     // Status drag
     pub drag_origin: Option<(i32, i32)>,
     pub drag_pointer_start: Option<(i32, i32)>,
@@ -729,6 +740,15 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
     }
     window.add_action(&act_refresh);
 
+    let act_check_update = gio::SimpleAction::new("check-update", None);
+    {
+        let shared = shared.clone();
+        act_check_update.connect_activate(move |_, _| {
+            spawn_update_check(&shared, true);
+        });
+    }
+    window.add_action(&act_check_update);
+
     let act_reset = gio::SimpleAction::new("reset-position", None);
     {
         let shared = shared.clone();
@@ -757,6 +777,7 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
     menu.append(Some("Pengaturan..."), Some("win.settings"));
     menu.append(Some("Mode Geser"), Some("win.move-mode"));
     menu.append(Some("Perbarui Lokasi"), Some("win.refresh-location"));
+    menu.append(Some("Cek Update"), Some("win.check-update"));
     menu.append(Some("Reset Posisi"), Some("win.reset-position"));
     menu.append(Some("Keluar"), Some("win.quit"));
 
@@ -915,6 +936,16 @@ fn build_widget(app: &gtk::Application, shared: &Rc<RefCell<AppState>>) {
             st.position_widget();
         });
     });
+
+    // Windows: GTK4 menghapus WS_EX_TOOLWINDOW saat memperbarui style bits,
+    // jadi terapkan ulang segera setelah surface (HWND) dibuat, sebelum map.
+    #[cfg(target_os = "windows")]
+    {
+        let win_realize = window.clone();
+        window.connect_realize(move |_| {
+            platform::set_widget_states(&win_realize);
+        });
+    }
 }
 
 /// Kirim notifikasi uji lalu keluar (dipakai saat hanya `--test-notification`
@@ -1017,12 +1048,60 @@ pub fn commit_settings(
     }
 }
 
+/// Mulai pengecekan rilis terbaru di thread latar. `manual = true` dipicu
+/// tombol "Cek Update Sekarang" / menu widget sehingga selalu memberi notifikasi.
+pub fn spawn_update_check(shared: &Rc<RefCell<AppState>>, manual: bool) {
+    let tx = {
+        let mut st = shared.borrow_mut();
+        if st.update_checking || st.update_installing {
+            if manual {
+                let status = if st.update_installing {
+                    "Update sedang diunduh & dipasang..."
+                } else {
+                    "Sedang memeriksa update ke GitHub..."
+                }
+                .to_string();
+                st.update_status = status.clone();
+                if let Some(su) = &st.settings_ui {
+                    su.update_status.set_label(&status);
+                }
+            }
+            return;
+        }
+        st.update_checking = true;
+        if manual {
+            let status = "Memeriksa update ke GitHub...".to_string();
+            st.update_status = status.clone();
+            if let Some(su) = &st.settings_ui {
+                su.update_status.set_label(&status);
+            }
+        }
+        st.update_tx.clone()
+    };
+    std::thread::spawn(move || {
+        let result = update::fetch_latest();
+        let _ = tx.send(update::UpdateMsg::Checked { manual, result });
+    });
+}
+
+/// Unduh & siapkan update di thread latar (hasil dikirim lewat `update_tx`).
+pub fn spawn_update_install(shared: &Rc<RefCell<AppState>>, info: update::ReleaseInfo) {
+    let tx = shared.borrow().update_tx.clone();
+    std::thread::spawn(move || {
+        let result = update::download_and_stage(&info);
+        let _ = tx.send(update::UpdateMsg::Installed { result });
+    });
+}
+
 /// Tick utama (2× per detik): hasil fetch lokasi, pergantian hari, hitung
 /// mundur, highlight, status JSON, notifikasi, dan auto-refresh lokasi per jam.
 fn on_tick(shared: &Rc<RefCell<AppState>>) {
     let now = Local::now();
     let mut need_spawn_auto = false;
     let mut need_spawn_events = false;
+    let mut need_spawn_update_check = false;
+    let mut install_request: Option<update::ReleaseInfo> = None;
+    let mut restart_request: Option<(update::RestartKind, gtk::Application)> = None;
 
     {
         let mut st = shared.borrow_mut();
@@ -1108,6 +1187,126 @@ fn on_tick(shared: &Rc<RefCell<AppState>>) {
             structural = true;
         }
 
+        // 1c) Hasil pengecekan / pemasangan update.
+        while let Ok(msg) = st.update_rx.try_recv() {
+            match msg {
+                update::UpdateMsg::Checked { manual, result } => {
+                    st.update_checking = false;
+                    st.last_update_check = now.timestamp();
+                    st.update_state.last_check = now.timestamp();
+                    update::save_state(&st.update_state);
+                    match result {
+                        Ok(info) => {
+                            let newer = update::is_newer(&info.version, update::CURRENT_VERSION);
+                            if newer {
+                                let status = format!(
+                                    "Update tersedia: v{} (terpasang v{}).",
+                                    info.version,
+                                    update::CURRENT_VERSION
+                                );
+                                st.update_status = status.clone();
+                                if let Some(su) = &st.settings_ui {
+                                    su.update_status.set_label(&status);
+                                }
+                                let first_notice =
+                                    st.update_state.notified_version != info.version;
+                                if first_notice || manual {
+                                    update::send_update_available(&info);
+                                }
+                                if first_notice {
+                                    st.update_state.notified_version = info.version.clone();
+                                    update::save_state(&st.update_state);
+                                }
+                                if st.cfg.auto_update
+                                    && !st.update_installing
+                                    && st.update_state.auto_attempted_version != info.version
+                                {
+                                    st.update_state.auto_attempted_version = info.version.clone();
+                                    update::save_state(&st.update_state);
+                                    let kind = update::detect_install_kind();
+                                    if update::auto_update_supported(Some(&info)) {
+                                        st.update_installing = true;
+                                        let status = format!(
+                                            "Mengunduh & memasang update v{} secara otomatis...",
+                                            info.version
+                                        );
+                                        st.update_status = status.clone();
+                                        if let Some(su) = &st.settings_ui {
+                                            su.update_status.set_label(&status);
+                                        }
+                                        install_request = Some(info.clone());
+                                    } else {
+                                        let reason = match kind {
+                                            update::InstallKind::Unsupported(r) => r,
+                                            _ => "aset update otomatis tidak tersedia pada rilis ini"
+                                                .to_string(),
+                                        };
+                                        let status = format!(
+                                            "Update v{} tersedia, tetapi update otomatis tidak tersedia: {reason}.",
+                                            info.version
+                                        );
+                                        st.update_status = status.clone();
+                                        if let Some(su) = &st.settings_ui {
+                                            su.update_status.set_label(&status);
+                                        }
+                                    }
+                                }
+                                st.update_info = Some(info);
+                            } else {
+                                st.update_info = Some(info);
+                                let status = format!(
+                                    "Versi v{} sudah terbaru.",
+                                    update::CURRENT_VERSION
+                                );
+                                st.update_status = status.clone();
+                                if let Some(su) = &st.settings_ui {
+                                    su.update_status.set_label(&status);
+                                }
+                                if manual {
+                                    update::send_up_to_date();
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            let status = format!("Gagal memeriksa update: {e}");
+                            st.update_status = status.clone();
+                            if let Some(su) = &st.settings_ui {
+                                su.update_status.set_label(&status);
+                            }
+                            if manual {
+                                notify::send("Cek update gagal", &e);
+                            }
+                        }
+                    }
+                }
+                update::UpdateMsg::Installed { result } => {
+                    st.update_installing = false;
+                    match result {
+                        Ok(staged) => {
+                            let status = format!(
+                                "Update v{} terpasang. Memulai ulang aplikasi...",
+                                staged.version
+                            );
+                            st.update_status = status.clone();
+                            if let Some(su) = &st.settings_ui {
+                                su.update_status.set_label(&status);
+                            }
+                            update::send_update_installed(&staged.version);
+                            restart_request = Some((staged.restart, st.app.clone()));
+                        }
+                        Err(e) => {
+                            let status = format!("Update otomatis gagal: {e}");
+                            st.update_status = status.clone();
+                            if let Some(su) = &st.settings_ui {
+                                su.update_status.set_label(&status);
+                            }
+                            update::send_update_failed(&e);
+                        }
+                    }
+                }
+            }
+        }
+
         // 2) Pergantian hari.
         if st.date != now.date_naive() {
             st.recompute();
@@ -1145,8 +1344,11 @@ fn on_tick(shared: &Rc<RefCell<AppState>>) {
 
         // 6) Watchdog state desktop: pastikan widget tetap di dasar z-order &
         //    tidak muncul di taskbar (WM bisa melepasnya saat jendela aktif).
+        //    Di Windows GTK4 dapat mereset WS_EX_TOOLWINDOW tiap style update,
+        //    jadi pemeriksaan dilakukan tiap tick (500 ms) di sana.
         st.tick_count = st.tick_count.wrapping_add(1);
-        if st.tick_count % 4 == 0 {
+        let ensure_every = if cfg!(target_os = "windows") { 1 } else { 4 };
+        if st.tick_count % ensure_every == 0 {
             if let Some(w) = &st.widget {
                 if w.window.is_visible() {
                     platform::ensure_widget_states(&w.window);
@@ -1170,6 +1372,15 @@ fn on_tick(shared: &Rc<RefCell<AppState>>) {
         {
             need_spawn_events = true;
         }
+
+        // 9) Cek update aplikasi tiap 6 jam (bila diaktifkan).
+        if st.cfg.check_updates
+            && !st.update_checking
+            && !st.update_installing
+            && update::check_due(st.last_update_check)
+        {
+            need_spawn_update_check = true;
+        }
     }
 
     if need_spawn_auto {
@@ -1177,6 +1388,30 @@ fn on_tick(shared: &Rc<RefCell<AppState>>) {
     }
     if need_spawn_events {
         spawn_events_fetch(shared, false);
+    }
+    if need_spawn_update_check {
+        spawn_update_check(shared, false);
+    }
+    if let Some(info) = install_request {
+        spawn_update_install(shared, info);
+    }
+    if let Some((restart, app)) = restart_request {
+        match update::spawn_restart(&restart) {
+            Ok(()) => {
+                glib::timeout_add_local_once(Duration::from_millis(350), move || {
+                    app.quit();
+                });
+            }
+            Err(e) => {
+                let status = format!("Gagal memulai ulang aplikasi: {e}");
+                let mut st = shared.borrow_mut();
+                st.update_installing = false;
+                st.update_status = status.clone();
+                if let Some(su) = &st.settings_ui {
+                    su.update_status.set_label(&status);
+                }
+            }
+        }
     }
 }
 
@@ -1193,7 +1428,10 @@ fn ensure_state(
     let auto_location = location::cached_or_fallback();
     let (loc_tx, loc_rx) = mpsc::channel();
     let (events_tx, events_rx) = mpsc::channel();
+    let (update_tx, update_rx) = mpsc::channel();
     let now = Local::now();
+    let update_state = update::load_state();
+    let last_update_check = update_state.last_check;
     let today = now.date_naive().format("%Y-%m-%d").to_string();
     let notified = NotifiedStore::load_for(&today);
     let (cached_events, events_fetched_at) = events::load_cache();
@@ -1270,6 +1508,15 @@ fn ensure_state(
         last_events_fetch: events_fetched_at,
         notified,
         css_provider,
+        app: app.clone(),
+        update_tx,
+        update_rx,
+        update_checking: false,
+        update_installing: false,
+        update_status: "Belum memeriksa update.".to_string(),
+        update_info: None,
+        update_state,
+        last_update_check,
         drag_origin: None,
         drag_pointer_start: None,
         drag_active: false,
